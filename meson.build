@@ -18,6 +18,7 @@ gnome = import('gnome')
 
 gtk_dep = dependency('gtk4', version: '>= 4.10')
 adw_dep = dependency('libadwaita-1', version: '>= 1.4')
+json_dep = dependency('json-glib-1.0', version: '>= 1.6')
 
 subdir('data')
 subdir('src')

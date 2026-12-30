@@ -10,10 +10,9 @@ This repository currently contains the desktop application foundation:
 - GTK4/libadwaita application metadata;
 - a clear separation from TNT's historical terminal renderer.
 
-The existing TNT frontend socket transports terminal output and key presses. A
-native client should not parse terminal escape sequences, so the GUI waits for
-a versioned, structured TNT IPC protocol. The legacy `tnt` and `tntc` clients
-remain usable independently.
+The GUI connects to a TNT daemon through its versioned `TNTGUI 1` JSON frontend.
+It does not parse terminal escape sequences; the legacy `tnt` and `tntc`
+clients remain usable independently.
 
 ## Dependencies
 
@@ -36,9 +35,12 @@ Run the development build with:
 build/src/tnt-gui
 ```
 
-## Protocol direction
+## Connecting
 
-The next implementation step is a versioned protocol served by TNT over its
-frontend socket. It will expose typed events for channels, connection state,
-traffic and command results, plus typed actions for connecting, disconnecting,
-selecting channels and sending messages.
+Start TNT as a daemon with a frontend socket, then select **Connect** and enter
+either `unix:/path/to/tntsock` or `host:port`. Prefer an absolute Unix socket
+path; a relative path is resolved from the GUI process's working directory.
+
+The current protocol supports channel snapshots, state changes, traffic,
+connect, disconnect and sending. File transfers, mailbox and monitor views
+remain available through `tntc` until later protocol versions.

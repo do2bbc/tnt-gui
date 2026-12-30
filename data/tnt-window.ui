@@ -96,6 +96,11 @@
                           </object>
                         </child>
                         <child>
+                          <object class="GtkButton" id="channel_action_button">
+                            <property name="label">Connect channel</property>
+                          </object>
+                        </child>
+                        <child>
                           <object class="GtkLabel" id="connection_status">
                             <property name="label">Disconnected</property>
                             <style>

@@ -1,6 +1,7 @@
 tnt_gui_sources = [
   'main.c',
   'tnt-application.c',
+  'tnt-client.c',
   'tnt-window.c',
   resources,
 ]
@@ -8,6 +9,6 @@ tnt_gui_sources = [
 executable(
   'tnt-gui',
   tnt_gui_sources,
-  dependencies: [gtk_dep, adw_dep],
+  dependencies: [gtk_dep, adw_dep, json_dep],
   install: true,
 )
