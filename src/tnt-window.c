@@ -135,7 +135,7 @@ render_monitor(TntWindow *self)
         buffer, "tnt-monitor-header", "foreground", "#69d6ff", NULL);
   if (payload_tag == NULL)
     payload_tag = gtk_text_buffer_create_tag(
-        buffer, "tnt-monitor-payload", "foreground", "#43d2ba", NULL);
+        buffer, "tnt-monitor-payload", "foreground", "#00e676", NULL);
   gtk_text_buffer_apply_tag(buffer, header_tag, &start, &end);
   for (guint i = 0; i < self->monitor_payload_ranges->len; i++) {
     TntSentRange range =
@@ -675,6 +675,7 @@ static void
 client_monitor(TntClient  *client,
                const char *data,
                const char *role,
+               const char *backend,
                gpointer    user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
@@ -682,10 +683,8 @@ client_monitor(TntClient  *client,
 
   (void)client;
   if (self->active_backend != NULL && self->active_backend[0] != '\0') {
-    g_autofree char *prefix =
-        g_strdup_printf("[%s] ", self->active_backend);
-
-    if (!g_str_has_prefix(data, prefix))
+    if (backend[0] != '\0' &&
+        !g_str_equal(backend, self->active_backend))
       return;
   }
   if (g_str_equal(role, "payload")) {

@@ -129,8 +129,11 @@ handle_message(TntClient *self, const char *line)
     const char *role = json_object_has_member(object, "role")
                            ? json_object_get_string_member(object, "role")
                            : "payload";
+    const char *backend = json_object_has_member(object, "backend")
+                              ? json_object_get_string_member(object, "backend")
+                              : "";
     g_signal_emit(self, signals[SIGNAL_MONITOR], 0,
-                  json_object_get_string_member(object, "data"), role);
+                  json_object_get_string_member(object, "data"), role, backend);
   }
   else if (g_str_equal(type, "error")) {
     emit_error(self, "TNT: %s",
@@ -403,8 +406,8 @@ tnt_client_class_init(TntClientClass *klass)
                    NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_INT, G_TYPE_STRING);
   signals[SIGNAL_MONITOR] =
       g_signal_new("monitor", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
-                   NULL, NULL, NULL, G_TYPE_NONE, 2,
-                   G_TYPE_STRING, G_TYPE_STRING);
+                   NULL, NULL, NULL, G_TYPE_NONE, 3,
+                   G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
   signals[SIGNAL_CONNECTION_ERROR] =
       g_signal_new("connection-error", G_TYPE_FROM_CLASS(klass),
                    G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 1,
