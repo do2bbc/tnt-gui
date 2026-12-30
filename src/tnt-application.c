@@ -54,6 +54,12 @@ activate_window(TntApplication *application)
   return TNT_WINDOW(window);
 }
 
+static void
+tnt_application_activate(GApplication *application)
+{
+  activate_window(TNT_APPLICATION(application));
+}
+
 static int
 tnt_application_command_line(GApplication            *application,
                              GApplicationCommandLine *command_line)
@@ -78,9 +84,6 @@ tnt_application_startup(GApplication *application)
                                   application_actions,
                                   G_N_ELEMENTS(application_actions),
                                   application);
-  g_application_add_main_option(
-      application, "tnt-address", 'c', G_OPTION_FLAG_NONE,
-      G_OPTION_ARG_STRING, "Connect to a TNT frontend", "ADDRESS");
 }
 
 static void
@@ -88,6 +91,7 @@ tnt_application_class_init(TntApplicationClass *klass)
 {
   GApplicationClass *application_class = G_APPLICATION_CLASS(klass);
 
+  application_class->activate = tnt_application_activate;
   G_APPLICATION_CLASS(klass)->command_line = tnt_application_command_line;
   application_class->startup = tnt_application_startup;
 }
@@ -95,7 +99,9 @@ tnt_application_class_init(TntApplicationClass *klass)
 static void
 tnt_application_init(TntApplication *self)
 {
-  (void) self;
+  g_application_add_main_option(
+      G_APPLICATION(self), "tnt-address", 'c', G_OPTION_FLAG_NONE,
+      G_OPTION_ARG_STRING, "Connect to a TNT frontend", "ADDRESS");
 }
 
 TntApplication *

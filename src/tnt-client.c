@@ -6,6 +6,7 @@ struct _TntClient {
   GObject parent_instance;
 
   GSocketConnection *connection;
+  GSocketClient *socket_client;
   GDataInputStream *input;
   GOutputStream *output;
   GCancellable *cancellable;
@@ -17,6 +18,8 @@ enum {
   SIGNAL_SNAPSHOT,
   SIGNAL_CHANNEL,
   SIGNAL_DATA,
+  SIGNAL_INPUT,
+  SIGNAL_MONITOR,
   SIGNAL_CONNECTION_ERROR,
   SIGNAL_CONNECTED,
   SIGNAL_DISCONNECTED,
@@ -29,6 +32,7 @@ G_DEFINE_FINAL_TYPE(TntClient, tnt_client, G_TYPE_OBJECT)
 
 static void
 read_messages(TntClient *self);
+static JsonObject *channel_request(const char *type, int channel);
 
 static void
 emit_error(TntClient *self, const char *format, ...)
@@ -110,6 +114,15 @@ handle_message(TntClient *self, const char *line)
   else if (g_str_equal(type, "data")) {
     g_signal_emit(self, signals[SIGNAL_DATA], 0,
                   json_object_get_int_member(object, "channel"),
+                  json_object_get_string_member(object, "data"));
+  }
+  else if (g_str_equal(type, "input")) {
+    g_signal_emit(self, signals[SIGNAL_INPUT], 0,
+                  json_object_get_int_member(object, "channel"),
+                  json_object_get_string_member(object, "data"));
+  }
+  else if (g_str_equal(type, "monitor")) {
+    g_signal_emit(self, signals[SIGNAL_MONITOR], 0,
                   json_object_get_string_member(object, "data"));
   }
   else if (g_str_equal(type, "error")) {
@@ -229,19 +242,20 @@ socket_connectable(const char *address, GError **error)
 void
 tnt_client_connect(TntClient *self, const char *address)
 {
-  g_autoptr(GSocketClient) socket_client = g_socket_client_new();
   g_autoptr(GSocketConnectable) connectable = NULL;
   g_autoptr(GError) error = NULL;
 
   tnt_client_disconnect(self);
   g_clear_object(&self->cancellable);
+  g_clear_object(&self->socket_client);
   self->cancellable = g_cancellable_new();
+  self->socket_client = g_socket_client_new();
   connectable = socket_connectable(address, &error);
   if (connectable == NULL) {
     emit_error(self, "%s", error->message);
     return;
   }
-  g_socket_client_connect_async(socket_client, connectable, self->cancellable,
+  g_socket_client_connect_async(self->socket_client, connectable, self->cancellable,
                                 connect_ready, g_object_ref(self));
 }
 
@@ -251,6 +265,7 @@ tnt_client_disconnect(TntClient *self)
   if (self->cancellable != NULL)
     g_cancellable_cancel(self->cancellable);
   close_connection(self, TRUE);
+  g_clear_object(&self->socket_client);
   g_clear_object(&self->cancellable);
 }
 
@@ -266,6 +281,34 @@ tnt_client_request_snapshot(TntClient *self)
   g_autoptr(JsonObject) object = json_object_new();
 
   json_object_set_string_member(object, "type", "snapshot");
+  write_message(self, object);
+}
+
+void
+tnt_client_select_channel(TntClient *self, int channel)
+{
+  g_autoptr(JsonObject) object = channel_request("select", channel);
+
+  write_message(self, object);
+}
+
+void
+tnt_client_select_mode(TntClient *self, const char *mode)
+{
+  g_autoptr(JsonObject) object = json_object_new();
+
+  json_object_set_string_member(object, "type", "mode");
+  json_object_set_string_member(object, "mode", mode);
+  write_message(self, object);
+}
+
+void
+tnt_client_send_command(TntClient *self, const char *command)
+{
+  g_autoptr(JsonObject) object = json_object_new();
+
+  json_object_set_string_member(object, "type", "command");
+  json_object_set_string_member(object, "data", command);
   write_message(self, object);
 }
 
@@ -329,6 +372,12 @@ tnt_client_class_init(TntClientClass *klass)
   signals[SIGNAL_DATA] =
       g_signal_new("data", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
                    NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_INT, G_TYPE_STRING);
+  signals[SIGNAL_INPUT] =
+      g_signal_new("input", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
+                   NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_INT, G_TYPE_STRING);
+  signals[SIGNAL_MONITOR] =
+      g_signal_new("monitor", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
+                   NULL, NULL, NULL, G_TYPE_NONE, 1, G_TYPE_STRING);
   signals[SIGNAL_CONNECTION_ERROR] =
       g_signal_new("connection-error", G_TYPE_FROM_CLASS(klass),
                    G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 1,

@@ -1,0 +1,82 @@
+.tnt-terminal {
+  background: #000000;
+  color: #55e8d2;
+}
+
+.tnt-view {
+  background: #000000;
+  color: #43d2ba;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 12.5px;
+}
+
+.tnt-view text {
+  background: #000000;
+  color: inherit;
+}
+
+.tnt-input {
+  color: #43d2ba;
+}
+
+.tnt-output {
+  color: #43d2ba;
+}
+
+.tnt-monitor {
+  color: #69d6ff;
+}
+
+.tnt-entry {
+  background: #050505;
+  color: #43d2ba;
+  border-radius: 0;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+}
+
+.tnt-status {
+  background: #312f93;
+  color: #ffffff;
+  min-height: 22px;
+}
+
+.tnt-channel-status {
+  min-height: 21px;
+  padding-left: 6px;
+  background: #312f93;
+  color: #ffffff;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 11px;
+}
+
+.tnt-status-label {
+  color: #ffffff;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 11px;
+}
+
+.tnt-channel {
+  min-height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #ffffff;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 11px;
+}
+
+.tnt-channel:hover {
+  background: #5450bd;
+}
+
+.tnt-channel:checked,
+.tnt-channel.suggested-action {
+  background: #00a6b2;
+  color: #ffffff;
+}
+
+.tnt-connected {
+  color: #fff27a;
+}

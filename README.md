@@ -11,8 +11,11 @@ This repository currently contains the desktop application foundation:
 - a clear separation from TNT's historical terminal renderer.
 
 The GUI connects to a TNT daemon through its versioned `TNTGUI 1` JSON frontend.
-It does not parse terminal escape sequences; the legacy `tnt` and `tntc`
-clients remain usable independently.
+Its main view follows the TNT terminal layout: horizontal channel keys, input
+and sent history at the top, received output in the center, AX.25 monitor at the
+bottom, and status/backscroll information below. It does not parse terminal
+escape sequences; the legacy `tnt` and `tntc` clients remain usable
+independently.
 
 ## Dependencies
 

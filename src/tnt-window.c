@@ -2,83 +2,200 @@
 
 #include "tnt-client.h"
 
+#define TNT_MAX_CHANNELS 256
+
 struct _TntWindow {
   AdwApplicationWindow parent_instance;
 
   GtkButton *connect_button;
-  GtkButton *channel_action_button;
+  GtkButton *command_button;
+  GtkButton *monitor_button;
   GtkButton *send_button;
   GtkEntry *message_entry;
-  GtkLabel *channel_title;
+  GtkBox *channel_bar;
   GtkLabel *connection_status;
-  GtkListBox *channel_list;
+  GtkLabel *channel_status;
+  GtkLabel *channel_detail_status;
+  GtkLabel *history_status;
+  GtkLabel *input_mode_label;
+  GtkTextView *input_history_view;
   GtkTextView *transcript_view;
+  GtkTextView *monitor_view;
 
   GSimpleAction *disconnect_action;
   TntClient *client;
+  GString *input_history[TNT_MAX_CHANNELS];
+  GString *output_history[TNT_MAX_CHANNELS];
+  GString *monitor_history;
+  char *channel_calls[TNT_MAX_CHANNELS];
+  char *channel_mycalls[TNT_MAX_CHANNELS];
+  gint64 channel_rx[TNT_MAX_CHANNELS];
+  gint64 channel_tx[TNT_MAX_CHANNELS];
+  gboolean channel_connected[TNT_MAX_CHANNELS];
+  GtkButton *channel_buttons[TNT_MAX_CHANNELS];
   int active_channel;
+  guint channel_count;
   gboolean connected;
-  gboolean channel_connected;
+  gboolean command_mode;
   char *server_address;
 };
 
 G_DEFINE_FINAL_TYPE(TntWindow, tnt_window, ADW_TYPE_APPLICATION_WINDOW)
 
 static void
-append_transcript(TntWindow  *self,
-                  const char *prefix,
-                  const char *text)
+set_view_text(GtkTextView *view, const GString *text)
 {
-  GtkTextBuffer *buffer = gtk_text_view_get_buffer(self->transcript_view);
-  GtkTextIter end;
-  g_autofree char *line = g_strdup_printf("%s%s\n", prefix, text);
+  gtk_text_buffer_set_text(gtk_text_view_get_buffer(view),
+                           text != NULL ? text->str : "", -1);
+  if (text != NULL) {
+    GtkTextIter end;
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(view);
 
-  gtk_text_buffer_get_end_iter(buffer, &end);
-  gtk_text_buffer_insert(buffer, &end, line, -1);
-  gtk_text_view_scroll_to_iter(self->transcript_view, &end, 0.0, TRUE, 1.0, 1.0);
+    gtk_text_buffer_get_end_iter(buffer, &end);
+    gtk_text_view_scroll_to_iter(view, &end, 0.0, TRUE, 1.0, 1.0);
+  }
+}
+
+static void
+append_history(TntWindow *self, GString *history, GtkTextView *view,
+               const char *text)
+{
+  g_autofree char *status = NULL;
+
+  g_string_append(history, text);
+  status = g_strdup_printf("BACKSCROLL %u", (guint)strlen(history->str));
+  gtk_label_set_text(self->history_status, status);
+  set_view_text(view, history);
+}
+
+static void
+free_gstring(GString *string)
+{
+  g_string_free(string, TRUE);
+}
+
+static void
+update_channel_status(TntWindow *self)
+{
+  const char *call = self->channel_calls[self->active_channel];
+  g_autofree char *status = NULL;
+
+  status = g_strdup(call != NULL && call[0] != '\0' ? call
+                                                     : "not connected");
+  gtk_label_set_text(self->channel_status, status);
+  if (call != NULL && call[0] != '\0') {
+    g_autofree char *detail = g_strdup_printf(
+        "CB %02d STAT: %s   My: %s   Rx:%" G_GINT64_FORMAT
+        " Tx:%" G_GINT64_FORMAT,
+        self->active_channel,
+        self->channel_connected[self->active_channel] ? "CONNECTED" : "DISCONNECTED",
+        self->channel_mycalls[self->active_channel] != NULL
+            ? self->channel_mycalls[self->active_channel] : "",
+        self->channel_rx[self->active_channel],
+        self->channel_tx[self->active_channel]);
+    gtk_label_set_text(self->channel_detail_status, detail);
+  }
+  else {
+    g_autofree char *detail =
+        g_strdup_printf("CB %02d STAT: DISCONNECTED", self->active_channel);
+    gtk_label_set_text(self->channel_detail_status, detail);
+  }
+  gtk_label_set_text(self->input_mode_label,
+                     self->command_mode ? "COMMAND"
+                     : (self->channel_connected[self->active_channel]
+                            ? "CONNECT"
+                            : "DISCONNECTED"));
+  for (guint channel = 0; channel < self->channel_count; channel++) {
+    GtkButton *button = self->channel_buttons[channel];
+
+    if (button == NULL)
+      continue;
+    if (channel == (guint)self->active_channel)
+      gtk_widget_add_css_class(GTK_WIDGET(button), "suggested-action");
+    else
+      gtk_widget_remove_css_class(GTK_WIDGET(button), "suggested-action");
+    if (self->channel_connected[channel])
+      gtk_widget_add_css_class(GTK_WIDGET(button), "tnt-connected");
+    else
+      gtk_widget_remove_css_class(GTK_WIDGET(button), "tnt-connected");
+  }
+}
+
+static void
+show_channel(TntWindow *self, int channel)
+{
+  self->active_channel = channel;
+  self->command_mode = FALSE;
+  if (self->input_history[channel] == NULL)
+    self->input_history[channel] = g_string_new("");
+  if (self->output_history[channel] == NULL)
+    self->output_history[channel] = g_string_new("");
+  set_view_text(self->input_history_view, self->input_history[channel]);
+  set_view_text(self->transcript_view, self->output_history[channel]);
+  update_channel_status(self);
+  if (self->connected)
+    tnt_client_select_channel(self->client, channel);
 }
 
 static void
 set_connected(TntWindow *self, gboolean connected)
 {
   self->connected = connected;
-  gtk_label_set_label(self->connection_status,
-                      connected ? "Connected" : "Disconnected");
+  gtk_label_set_text(self->connection_status,
+                     connected ? "*C*" : "*--*");
   gtk_button_set_label(self->connect_button,
                        connected ? "Disconnect" : "Connect");
   gtk_widget_set_sensitive(GTK_WIDGET(self->message_entry), connected);
   gtk_widget_set_sensitive(GTK_WIDGET(self->send_button), connected);
-  gtk_widget_set_sensitive(GTK_WIDGET(self->channel_action_button), connected);
+  gtk_widget_set_sensitive(GTK_WIDGET(self->command_button), connected);
+  gtk_widget_set_sensitive(GTK_WIDGET(self->monitor_button), connected);
   g_simple_action_set_enabled(self->disconnect_action, connected);
+}
+
+static void
+channel_button_clicked(GtkButton *button, gpointer user_data)
+{
+  TntWindow *self = TNT_WINDOW(user_data);
+  int channel = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "channel"));
+
+  show_channel(self, channel);
+  gtk_entry_grab_focus_without_selecting(self->message_entry);
+}
+
+static void
+clear_channel_buttons(TntWindow *self)
+{
+  GtkWidget *child;
+
+  while ((child = gtk_widget_get_first_child(GTK_WIDGET(self->channel_bar)))
+         != NULL)
+    gtk_box_remove(self->channel_bar, child);
+  for (int i = 0; i < TNT_MAX_CHANNELS; i++)
+    self->channel_buttons[i] = NULL;
 }
 
 static void
 update_channel_count(TntWindow *self, guint count)
 {
-  GtkListBoxRow *selected = NULL;
+  clear_channel_buttons(self);
+  self->channel_count = MIN(count, TNT_MAX_CHANNELS);
+  for (guint channel = 0; channel < self->channel_count; channel++) {
+    g_autofree char *label = g_strdup_printf("%02u", channel);
+    g_autofree char *tooltip =
+        channel <= 9 ? g_strdup_printf("Channel %u / F%u", channel,
+                                       channel == 0 ? 10 : channel)
+                     : g_strdup_printf("Channel %u", channel);
+    GtkWidget *button = gtk_button_new_with_label(label);
 
-  while (gtk_list_box_get_row_at_index(self->channel_list, 0) != NULL)
-    gtk_list_box_remove(
-        self->channel_list,
-        GTK_WIDGET(gtk_list_box_get_row_at_index(self->channel_list, 0)));
-
-  for (guint channel = 0; channel < count; channel++) {
-    g_autofree char *name = g_strdup_printf("Channel %u", channel);
-    GtkLabel *label = GTK_LABEL(gtk_label_new(name));
-    GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
-
-    gtk_widget_set_margin_start(GTK_WIDGET(label), 12);
-    gtk_widget_set_margin_end(GTK_WIDGET(label), 12);
-    gtk_widget_set_margin_top(GTK_WIDGET(label), 10);
-    gtk_widget_set_margin_bottom(GTK_WIDGET(label), 10);
-    gtk_label_set_xalign(label, 0.0);
-    gtk_list_box_row_set_child(row, GTK_WIDGET(label));
-    gtk_list_box_append(self->channel_list, GTK_WIDGET(row));
-    if (channel == (guint)self->active_channel)
-      selected = row;
+    gtk_widget_add_css_class(button, "tnt-channel");
+    gtk_widget_set_tooltip_text(button, tooltip);
+    g_object_set_data(G_OBJECT(button), "channel", GINT_TO_POINTER(channel));
+    g_signal_connect(button, "clicked",
+                     G_CALLBACK(channel_button_clicked), self);
+    self->channel_buttons[channel] = GTK_BUTTON(button);
+    gtk_box_append(self->channel_bar, button);
   }
-  if (selected != NULL)
-    gtk_list_box_select_row(self->channel_list, selected);
+  update_channel_status(self);
 }
 
 static void
@@ -88,7 +205,6 @@ client_connected(TntClient *client, gpointer user_data)
 
   (void)client;
   set_connected(self, TRUE);
-  append_transcript(self, "[system] ", "Connected to TNT");
   tnt_client_request_snapshot(self->client);
 }
 
@@ -99,16 +215,17 @@ client_disconnected(TntClient *client, gpointer user_data)
 
   (void)client;
   set_connected(self, FALSE);
-  append_transcript(self, "[system] ", "Disconnected");
 }
 
 static void
 client_error(TntClient *client, const char *message, gpointer user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
+  GString *history = self->output_history[self->active_channel];
+  g_autofree char *line = g_strdup_printf("*** ERROR: %s\n", message);
 
   (void)client;
-  append_transcript(self, "[error] ", message);
+  append_history(self, history, self->transcript_view, line);
 }
 
 static void
@@ -118,21 +235,30 @@ client_snapshot(TntClient *client, JsonObject *snapshot, gpointer user_data)
   JsonArray *channels = json_object_get_array_member(snapshot, "channels");
 
   (void)client;
-  update_channel_count(self, json_array_get_length(channels));
+  if (json_object_has_member(snapshot, "active_channel"))
+    self->active_channel =
+        json_object_get_int_member(snapshot, "active_channel");
   for (guint i = 0; i < json_array_get_length(channels); i++) {
     JsonObject *channel = json_array_get_object_element(channels, i);
-    if (json_object_get_int_member(channel, "id") == self->active_channel) {
-      const char *call = json_object_get_string_member(channel, "call");
-      const char *state = json_object_get_string_member(channel, "state");
-      self->channel_connected = g_str_equal(state, "connected");
-      gtk_button_set_label(
-          self->channel_action_button,
-          self->channel_connected ? "Disconnect channel" : "Connect channel");
-      gtk_label_set_label(self->connection_status,
-                          self->channel_connected ? call : state);
-      break;
-    }
+    gint64 id = json_object_get_int_member(channel, "id");
+
+    if (id < 0 || id >= TNT_MAX_CHANNELS)
+      continue;
+    g_free(self->channel_calls[id]);
+    self->channel_calls[id] =
+        g_strdup(json_object_get_string_member(channel, "call"));
+    g_free(self->channel_mycalls[id]);
+    self->channel_mycalls[id] =
+        g_strdup(json_object_get_string_member(channel, "mycall"));
+    self->channel_rx[id] =
+        json_object_get_int_member(channel, "received_frames");
+    self->channel_tx[id] =
+        json_object_get_int_member(channel, "sent_frames");
+    self->channel_connected[id] =
+        g_str_equal(json_object_get_string_member(channel, "state"), "connected");
   }
+  update_channel_count(self, json_array_get_length(channels));
+  show_channel(self, self->active_channel);
 }
 
 static void
@@ -140,20 +266,23 @@ client_channel(TntClient *client, JsonObject *channel, gpointer user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
   gint64 id = json_object_get_int_member(channel, "id");
-  const char *call = json_object_get_string_member(channel, "call");
-  const char *state = json_object_get_string_member(channel, "state");
 
   (void)client;
-  if (id == self->active_channel) {
-    g_autofree char *status = g_strdup_printf("%s%s%s", state,
-                                              call[0] != '\0' ? " - " : "",
-                                              call);
-    gtk_label_set_label(self->connection_status, status);
-    self->channel_connected = g_str_equal(state, "connected");
-    gtk_button_set_label(
-        self->channel_action_button,
-        self->channel_connected ? "Disconnect channel" : "Connect channel");
-  }
+  if (id < 0 || id >= TNT_MAX_CHANNELS)
+    return;
+  g_free(self->channel_calls[id]);
+  self->channel_calls[id] =
+      g_strdup(json_object_get_string_member(channel, "call"));
+  g_free(self->channel_mycalls[id]);
+  self->channel_mycalls[id] =
+      g_strdup(json_object_get_string_member(channel, "mycall"));
+  self->channel_rx[id] =
+      json_object_get_int_member(channel, "received_frames");
+  self->channel_tx[id] =
+      json_object_get_int_member(channel, "sent_frames");
+  self->channel_connected[id] =
+      g_str_equal(json_object_get_string_member(channel, "state"), "connected");
+  update_channel_status(self);
 }
 
 static void
@@ -165,88 +294,59 @@ client_data(TntClient  *client,
   TntWindow *self = TNT_WINDOW(user_data);
 
   (void)client;
+  if (channel < 0 || channel >= TNT_MAX_CHANNELS)
+    return;
+  if (self->output_history[channel] == NULL)
+    self->output_history[channel] = g_string_new("");
+  g_string_append(self->output_history[channel], data);
   if (channel == self->active_channel)
-    append_transcript(self, "", data);
+    append_history(self, self->output_history[channel],
+                   self->transcript_view, "");
+}
+
+static void
+client_input(TntClient  *client,
+             int         channel,
+             const char *data,
+             gpointer    user_data)
+{
+  TntWindow *self = TNT_WINDOW(user_data);
+
+  (void)client;
+  if (channel < 0 || channel >= TNT_MAX_CHANNELS)
+    return;
+  if (self->input_history[channel] == NULL)
+    self->input_history[channel] = g_string_new("");
+  g_string_append(self->input_history[channel], data);
+  if (channel == self->active_channel)
+    append_history(self, self->input_history[channel],
+                   self->input_history_view, "");
+}
+
+static void
+client_monitor(TntClient *client, const char *data, gpointer user_data)
+{
+  TntWindow *self = TNT_WINDOW(user_data);
+  g_autofree char *line = g_strdup_printf("%s\n", data);
+
+  (void)client;
+  append_history(self, self->monitor_history, self->monitor_view, line);
 }
 
 static void
 connect_dialog_response(GtkButton *button, gpointer user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
-  GtkEntry *address_entry =
+  GtkEntry *entry =
       GTK_ENTRY(g_object_get_data(G_OBJECT(button), "address-entry"));
-  const char *address = gtk_editable_get_text(GTK_EDITABLE(address_entry));
-  GtkWindow *dialog = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(button)));
+  const char *address = gtk_editable_get_text(GTK_EDITABLE(entry));
 
   if (address[0] == '\0')
     return;
+  gtk_window_close(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(button))));
   g_free(self->server_address);
   self->server_address = g_strdup(address);
-  gtk_window_close(dialog);
-  tnt_client_connect(self->client, self->server_address);
-}
-
-static void
-channel_connect_response(GtkButton *button, gpointer user_data)
-{
-  TntWindow *self = TNT_WINDOW(user_data);
-  GtkEntry *call_entry =
-      GTK_ENTRY(g_object_get_data(G_OBJECT(button), "call-entry"));
-  const char *call = gtk_editable_get_text(GTK_EDITABLE(call_entry));
-
-  if (call[0] == '\0')
-    return;
-  gtk_window_close(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(button))));
-  tnt_client_connect_channel(self->client, self->active_channel, call);
-}
-
-static void
-channel_action_clicked(GtkButton *button, gpointer user_data)
-{
-  TntWindow *self = TNT_WINDOW(user_data);
-  GtkWidget *dialog;
-  GtkWidget *toolbar;
-  GtkWidget *header;
-  GtkWidget *content;
-  GtkWidget *entry;
-  GtkWidget *connect;
-
-  (void)button;
-  if (self->channel_connected) {
-    tnt_client_disconnect_channel(self->client, self->active_channel);
-    return;
-  }
-
-  dialog = gtk_window_new();
-  toolbar = adw_toolbar_view_new();
-  header = adw_header_bar_new();
-  content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
-  entry = gtk_entry_new();
-  connect = gtk_button_new_with_label("Start connection");
-  gtk_window_set_title(GTK_WINDOW(dialog), "Connect channel");
-  gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(self));
-  gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-  gtk_window_set_default_size(GTK_WINDOW(dialog), 420, 190);
-  gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Remote callsign");
-  gtk_widget_add_css_class(connect, "suggested-action");
-  gtk_widget_set_halign(connect, GTK_ALIGN_END);
-  gtk_widget_set_margin_start(content, 24);
-  gtk_widget_set_margin_end(content, 24);
-  gtk_widget_set_margin_top(content, 24);
-  gtk_widget_set_margin_bottom(content, 24);
-  gtk_box_append(GTK_BOX(content),
-                 gtk_label_new("Enter a callsign or routed destination."));
-  gtk_box_append(GTK_BOX(content), entry);
-  gtk_box_append(GTK_BOX(content), connect);
-  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
-  adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), content);
-  gtk_window_set_child(GTK_WINDOW(dialog), toolbar);
-  g_object_set_data(G_OBJECT(connect), "call-entry", entry);
-  g_signal_connect(connect, "clicked",
-                   G_CALLBACK(channel_connect_response), self);
-  g_signal_connect_swapped(entry, "activate",
-                           G_CALLBACK(gtk_widget_activate), connect);
-  gtk_window_present(GTK_WINDOW(dialog));
+  tnt_client_connect(self->client, address);
 }
 
 static void
@@ -255,46 +355,41 @@ connect_activated(G_GNUC_UNUSED GSimpleAction *action,
                   gpointer       user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
-  GtkWidget *dialog = gtk_window_new();
-  GtkWidget *toolbar = adw_toolbar_view_new();
-  GtkWidget *header = adw_header_bar_new();
-  GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
-  GtkWidget *title = gtk_label_new("Connect to TNT");
-  GtkWidget *address_entry = gtk_entry_new();
-  GtkWidget *connect = gtk_button_new_with_label("Connect");
+  GtkWidget *dialog;
+  GtkWidget *entry;
+  GtkWidget *button;
+  GtkWidget *box;
 
-  if (self->connected) {
+  if (self->connected)
     return;
-  }
-
+  dialog = gtk_window_new();
+  box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+  entry = gtk_entry_new();
+  button = gtk_button_new_with_label("Connect");
   gtk_window_set_title(GTK_WINDOW(dialog), "Connect to TNT");
   gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(self));
   gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-  gtk_window_set_default_size(GTK_WINDOW(dialog), 440, 220);
-  gtk_label_set_wrap(GTK_LABEL(title), TRUE);
-  gtk_widget_add_css_class(title, "title-2");
-  gtk_entry_set_placeholder_text(GTK_ENTRY(address_entry),
+  gtk_window_set_default_size(GTK_WINDOW(dialog), 440, 180);
+  gtk_entry_set_placeholder_text(GTK_ENTRY(entry),
                                  "unix:/path/to/tntsock or host:5002");
   gtk_editable_set_text(
-      GTK_EDITABLE(address_entry),
+      GTK_EDITABLE(entry),
       self->server_address != NULL ? self->server_address : "unix:tntsock");
-  gtk_widget_add_css_class(connect, "suggested-action");
-  gtk_widget_set_halign(connect, GTK_ALIGN_END);
-  gtk_widget_set_margin_start(content, 24);
-  gtk_widget_set_margin_end(content, 24);
-  gtk_widget_set_margin_top(content, 24);
-  gtk_widget_set_margin_bottom(content, 24);
-  gtk_box_append(GTK_BOX(content), title);
-  gtk_box_append(GTK_BOX(content), address_entry);
-  gtk_box_append(GTK_BOX(content), connect);
-  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
-  adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), content);
-  gtk_window_set_child(GTK_WINDOW(dialog), toolbar);
-  g_object_set_data(G_OBJECT(connect), "address-entry", address_entry);
-  g_signal_connect(connect, "clicked",
+  gtk_widget_set_margin_start(box, 24);
+  gtk_widget_set_margin_end(box, 24);
+  gtk_widget_set_margin_top(box, 24);
+  gtk_widget_set_margin_bottom(box, 24);
+  gtk_widget_set_halign(button, GTK_ALIGN_END);
+  gtk_widget_add_css_class(button, "suggested-action");
+  gtk_box_append(GTK_BOX(box), gtk_label_new("TNT frontend address"));
+  gtk_box_append(GTK_BOX(box), entry);
+  gtk_box_append(GTK_BOX(box), button);
+  gtk_window_set_child(GTK_WINDOW(dialog), box);
+  g_object_set_data(G_OBJECT(button), "address-entry", entry);
+  g_signal_connect(button, "clicked",
                    G_CALLBACK(connect_dialog_response), self);
-  g_signal_connect_swapped(address_entry, "activate",
-                           G_CALLBACK(gtk_widget_activate), connect);
+  g_signal_connect_swapped(entry, "activate",
+                           G_CALLBACK(gtk_widget_activate), button);
   gtk_window_present(GTK_WINDOW(dialog));
 }
 
@@ -303,9 +398,7 @@ disconnect_activated(G_GNUC_UNUSED GSimpleAction *action,
                      G_GNUC_UNUSED GVariant      *parameter,
                      gpointer       user_data)
 {
-  TntWindow *self = TNT_WINDOW(user_data);
-
-  tnt_client_disconnect(self->client);
+  tnt_client_disconnect(TNT_WINDOW(user_data)->client);
 }
 
 static void
@@ -313,60 +406,85 @@ connect_button_clicked(GtkButton *button, gpointer user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
 
-  if (self->connected) {
-    g_action_group_activate_action(G_ACTION_GROUP(self), "disconnect", NULL);
-  } else {
-    g_action_group_activate_action(G_ACTION_GROUP(self), "connect", NULL);
-  }
-  (void) button;
+  (void)button;
+  g_action_group_activate_action(
+      G_ACTION_GROUP(self), self->connected ? "disconnect" : "connect", NULL);
 }
 
 static void
 send_message(TntWindow *self)
 {
   const char *text = gtk_editable_get_text(GTK_EDITABLE(self->message_entry));
-  g_autofree char *line = NULL;
+  g_autofree char *display = g_strdup_printf("%s\r\n", text);
 
-  if (!self->connected || text[0] == '\0') {
+  if (!self->connected || text[0] == '\0')
     return;
-  }
-
-  append_transcript(self, "> ", text);
-  line = g_strconcat(text, "\r", NULL);
-  tnt_client_send_data(self->client, self->active_channel, line);
+  if (self->command_mode)
+    tnt_client_send_command(self->client, text);
+  else
+    tnt_client_send_data(self->client, self->active_channel, display);
+  append_history(self, self->input_history[self->active_channel],
+                 self->input_history_view, display);
   gtk_editable_set_text(GTK_EDITABLE(self->message_entry), "");
 }
 
 static void
-send_button_clicked(GtkButton *button, gpointer user_data)
+send_clicked(GtkButton *button, gpointer user_data)
 {
+  (void)button;
   send_message(TNT_WINDOW(user_data));
-  (void) button;
 }
 
 static void
-message_entry_activated(GtkEntry *entry, gpointer user_data)
-{
-  send_message(TNT_WINDOW(user_data));
-  (void) entry;
-}
-
-static void
-channel_selected(GtkListBox    *box,
-                 GtkListBoxRow *row,
-                 gpointer       user_data)
+command_clicked(GtkButton *button, gpointer user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
-  g_autofree char *title = NULL;
 
-  if (row == NULL) {
-    return;
-  }
+  (void)button;
+  self->command_mode = TRUE;
+  tnt_client_select_mode(self->client, "command");
+  update_channel_status(self);
+  gtk_entry_grab_focus_without_selecting(self->message_entry);
+}
 
-  self->active_channel = gtk_list_box_row_get_index(row);
-  title = g_strdup_printf("Channel %d", self->active_channel);
-  gtk_label_set_label(self->channel_title, title);
-  (void) box;
+static void
+monitor_clicked(GtkButton *button, gpointer user_data)
+{
+  TntWindow *self = TNT_WINDOW(user_data);
+
+  (void)button;
+  self->command_mode = FALSE;
+  tnt_client_select_mode(self->client, "monitor");
+  gtk_widget_grab_focus(GTK_WIDGET(self->monitor_view));
+}
+
+static gboolean
+window_key_pressed(GtkEventControllerKey *controller,
+                   guint                  keyval,
+                   guint                  keycode,
+                   GdkModifierType        state,
+                   gpointer               user_data)
+{
+  TntWindow *self = TNT_WINDOW(user_data);
+  int channel = -1;
+
+  (void)controller;
+  (void)keycode;
+  (void)state;
+  if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F9)
+    channel = keyval - GDK_KEY_F1 + 1;
+  else if (keyval == GDK_KEY_F10)
+    channel = 0;
+  else if (keyval == GDK_KEY_F11)
+    monitor_clicked(NULL, self);
+  else if (keyval == GDK_KEY_F12)
+    command_clicked(NULL, self);
+  else
+    return FALSE;
+
+  if (channel >= 0 && channel < (int)self->channel_count)
+    show_channel(self, channel);
+  return TRUE;
 }
 
 static const GActionEntry window_actions[] = {
@@ -381,6 +499,13 @@ tnt_window_dispose(GObject *object)
 
   g_clear_object(&self->client);
   g_clear_pointer(&self->server_address, g_free);
+  g_clear_pointer(&self->monitor_history, free_gstring);
+  for (int i = 0; i < TNT_MAX_CHANNELS; i++) {
+    g_clear_pointer(&self->input_history[i], free_gstring);
+    g_clear_pointer(&self->output_history[i], free_gstring);
+    g_clear_pointer(&self->channel_calls[i], g_free);
+    g_clear_pointer(&self->channel_mycalls[i], g_free);
+  }
   gtk_widget_dispose_template(GTK_WIDGET(object), TNT_TYPE_WINDOW);
   G_OBJECT_CLASS(tnt_window_parent_class)->dispose(object);
 }
@@ -389,42 +514,53 @@ static void
 tnt_window_class_init(TntWindowClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
-  GObjectClass *object_class = G_OBJECT_CLASS(klass);
 
-  object_class->dispose = tnt_window_dispose;
+  G_OBJECT_CLASS(klass)->dispose = tnt_window_dispose;
   gtk_widget_class_set_template_from_resource(
       widget_class, "/de/do2bbc/TntGui/tnt-window.ui");
-
-  gtk_widget_class_bind_template_child(widget_class, TntWindow,
-                                       connect_button);
-  gtk_widget_class_bind_template_child(widget_class, TntWindow,
-                                       channel_action_button);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, connect_button);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, command_button);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, monitor_button);
   gtk_widget_class_bind_template_child(widget_class, TntWindow, send_button);
-  gtk_widget_class_bind_template_child(widget_class, TntWindow,
-                                       message_entry);
-  gtk_widget_class_bind_template_child(widget_class, TntWindow,
-                                       channel_title);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, message_entry);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, channel_bar);
   gtk_widget_class_bind_template_child(widget_class, TntWindow,
                                        connection_status);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, channel_status);
   gtk_widget_class_bind_template_child(widget_class, TntWindow,
-                                       channel_list);
+                                       channel_detail_status);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, history_status);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow,
+                                       input_mode_label);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow,
+                                       input_history_view);
   gtk_widget_class_bind_template_child(widget_class, TntWindow,
                                        transcript_view);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, monitor_view);
 }
 
 static void
 tnt_window_init(TntWindow *self)
 {
-  gtk_widget_init_template(GTK_WIDGET(self));
-  g_action_map_add_action_entries(G_ACTION_MAP(self),
-                                  window_actions,
-                                  G_N_ELEMENTS(window_actions),
-                                  self);
+  g_autoptr(GtkCssProvider) provider = gtk_css_provider_new();
 
+  gtk_widget_init_template(GTK_WIDGET(self));
+  gtk_css_provider_load_from_resource(provider,
+                                      "/de/do2bbc/TntGui/style.css");
+  gtk_style_context_add_provider_for_display(
+      gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  g_action_map_add_action_entries(G_ACTION_MAP(self), window_actions,
+                                  G_N_ELEMENTS(window_actions), self);
   self->disconnect_action =
       G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(self),
                                                  "disconnect"));
-
+  self->monitor_history = g_string_new("");
+  for (int channel = 0; channel < TNT_MAX_CHANNELS; channel++) {
+    self->input_history[channel] = g_string_new("");
+    self->output_history[channel] = g_string_new("");
+  }
+  self->active_channel = 1;
   self->client = tnt_client_new();
   g_signal_connect(self->client, "connected",
                    G_CALLBACK(client_connected), self);
@@ -438,34 +574,34 @@ tnt_window_init(TntWindow *self)
                    G_CALLBACK(client_channel), self);
   g_signal_connect(self->client, "data",
                    G_CALLBACK(client_data), self);
-  update_channel_count(self, 10);
+  g_signal_connect(self->client, "input",
+                   G_CALLBACK(client_input), self);
+  g_signal_connect(self->client, "monitor",
+                   G_CALLBACK(client_monitor), self);
 
   g_signal_connect(self->connect_button, "clicked",
                    G_CALLBACK(connect_button_clicked), self);
-  g_signal_connect(self->channel_action_button, "clicked",
-                   G_CALLBACK(channel_action_clicked), self);
+  g_signal_connect(self->command_button, "clicked",
+                   G_CALLBACK(command_clicked), self);
+  g_signal_connect(self->monitor_button, "clicked",
+                   G_CALLBACK(monitor_clicked), self);
   g_signal_connect(self->send_button, "clicked",
-                   G_CALLBACK(send_button_clicked), self);
+                   G_CALLBACK(send_clicked), self);
   g_signal_connect(self->message_entry, "activate",
-                   G_CALLBACK(message_entry_activated), self);
-  g_signal_connect(self->channel_list, "row-selected",
-                   G_CALLBACK(channel_selected), self);
+                   G_CALLBACK(send_clicked), self);
+  GtkEventController *key_controller = gtk_event_controller_key_new();
+  g_signal_connect(key_controller, "key-pressed",
+                   G_CALLBACK(window_key_pressed), self);
+  gtk_widget_add_controller(GTK_WIDGET(self), key_controller);
 
+  update_channel_count(self, 10);
   set_connected(self, FALSE);
-  gtk_list_box_select_row(
-      self->channel_list,
-      gtk_list_box_get_row_at_index(self->channel_list, 0));
-  append_transcript(
-      self, "[system] ",
-      "TNT GUI ready. Connect to a TNT daemon to begin.");
 }
 
 TntWindow *
 tnt_window_new(TntApplication *application)
 {
-  return g_object_new(TNT_TYPE_WINDOW,
-                      "application", application,
-                      NULL);
+  return g_object_new(TNT_TYPE_WINDOW, "application", application, NULL);
 }
 
 void
@@ -473,5 +609,5 @@ tnt_window_connect_address(TntWindow *self, const char *address)
 {
   g_free(self->server_address);
   self->server_address = g_strdup(address);
-  tnt_client_connect(self->client, self->server_address);
+  tnt_client_connect(self->client, address);
 }
