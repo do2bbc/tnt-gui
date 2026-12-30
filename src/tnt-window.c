@@ -39,6 +39,8 @@ struct _TntWindow {
   guint channel_count;
   gboolean connected;
   gboolean command_mode;
+  gboolean channel_entry;
+  int channel_tens;
   char *server_address;
 };
 
@@ -146,6 +148,16 @@ update_channel_status(TntWindow *self)
                      : (self->channel_connected[self->active_channel]
                             ? "CONNECT"
                             : "DISCONNECTED"));
+  {
+    g_autofree char *mode =
+        self->channel_entry
+            ? g_strdup_printf("%s??",
+                              self->command_mode ? "*Cmd*" : "*C*")
+            : g_strdup_printf("%s**%02d",
+                              self->command_mode ? "*Cmd*" : "*C*",
+                              self->active_channel);
+    gtk_label_set_text(self->connection_status, mode);
+  }
   for (guint channel = 0; channel < self->channel_count; channel++) {
     GtkButton *button = self->channel_buttons[channel];
 
@@ -182,6 +194,8 @@ show_channel(TntWindow *self, int channel)
 {
   self->active_channel = channel;
   self->command_mode = FALSE;
+  self->channel_entry = FALSE;
+  self->channel_tens = 0;
   if (self->input_history[channel] == NULL)
     self->input_history[channel] = g_string_new("");
   if (self->output_history[channel] == NULL)
@@ -199,8 +213,8 @@ static void
 set_connected(TntWindow *self, gboolean connected)
 {
   self->connected = connected;
-  gtk_label_set_text(self->connection_status,
-                     connected ? "*C*" : "*--*");
+  if (!connected)
+    gtk_label_set_text(self->connection_status, "*--*");
   gtk_button_set_label(self->connect_button,
                        connected ? "Disconnect" : "Connect");
   gtk_widget_set_sensitive(GTK_WIDGET(self->input_history_view), connected);
@@ -575,7 +589,35 @@ window_key_pressed(GtkEventControllerKey *controller,
   (void)controller;
   (void)keycode;
   (void)state;
-  if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F9)
+  if (self->channel_entry && keyval >= GDK_KEY_0 && keyval <= GDK_KEY_9) {
+    int digit = keyval - GDK_KEY_0;
+
+    if (self->channel_tens < 0) {
+      self->channel_tens = digit;
+      {
+        g_autofree char *mode =
+            g_strdup_printf("%s*%d?", self->command_mode ? "*Cmd*" : "*C*",
+                            digit);
+        gtk_label_set_text(self->connection_status, mode);
+      }
+      return TRUE;
+    }
+    channel = self->channel_tens * 10 + digit;
+    self->channel_entry = FALSE;
+  }
+  else if (self->channel_entry &&
+           (keyval == GDK_KEY_BackSpace || keyval == GDK_KEY_Delete)) {
+    self->channel_tens = -1;
+    update_channel_status(self);
+    return TRUE;
+  }
+  else if (keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab) {
+    self->channel_entry = TRUE;
+    self->channel_tens = -1;
+    update_channel_status(self);
+    return TRUE;
+  }
+  else if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F9)
     channel = keyval - GDK_KEY_F1 + 1;
   else if (keyval == GDK_KEY_F10)
     channel = 0;
