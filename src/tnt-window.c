@@ -55,6 +55,7 @@ struct _TntWindow {
   int channel_tens;
   guint refresh_source;
   guint refresh_mask;
+  guint scroll_attempts;
   char *active_backend;
   char *server_address;
 };
@@ -128,14 +129,17 @@ scroll_after_layout(gpointer user_data)
   g_autoptr(TntWindow) self = TNT_WINDOW(user_data);
 
   scroll_active_to_bottom(self);
+  if (self->scroll_attempts > 1 && --self->scroll_attempts > 0)
+    g_timeout_add(25, scroll_after_layout, g_object_ref(self));
   return G_SOURCE_REMOVE;
 }
 
 static void
 queue_scroll_to_bottom(TntWindow *self)
 {
+  self->scroll_attempts = 4;
   scroll_active_to_bottom(self);
-  g_timeout_add(50, scroll_after_layout, g_object_ref(self));
+  g_timeout_add(0, scroll_after_layout, g_object_ref(self));
 }
 
 static void
@@ -151,11 +155,17 @@ scroll_view_to_top(GtkTextView *view)
 static void
 scroll_view_to_bottom(GtkTextView *view)
 {
-  GtkTextBuffer *buffer = gtk_text_view_get_buffer(view);
-  GtkTextIter end;
+  GtkWidget *parent = gtk_widget_get_parent(GTK_WIDGET(view));
+  GtkAdjustment *adjustment;
 
-  gtk_text_buffer_get_end_iter(buffer, &end);
-  gtk_text_view_scroll_to_iter(view, &end, 0.0, TRUE, 1.0, 1.0);
+  if (!GTK_IS_SCROLLED_WINDOW(parent))
+    return;
+  adjustment = gtk_scrolled_window_get_vadjustment(
+      GTK_SCROLLED_WINDOW(parent));
+  gtk_adjustment_set_value(
+      adjustment,
+      gtk_adjustment_get_upper(adjustment) -
+      gtk_adjustment_get_page_size(adjustment));
 }
 
 static void
@@ -207,6 +217,7 @@ refresh_active_views(gpointer user_data)
   if (self->refresh_mask & 4)
     set_view_text(self->monitor_view, self->monitor_history);
   self->refresh_mask = 0;
+  queue_scroll_to_bottom(self);
   return G_SOURCE_REMOVE;
 }
 
