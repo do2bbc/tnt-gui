@@ -84,6 +84,9 @@ tnt_application_startup(GApplication *application)
                                   application_actions,
                                   G_N_ELEMENTS(application_actions),
                                   application);
+  const char *monitor_accels[] = {"F11", NULL};
+  gtk_application_set_accels_for_action(GTK_APPLICATION(application),
+                                       "win.monitor", monitor_accels);
 }
 
 static void

@@ -47,6 +47,9 @@ struct _TntWindow {
   gboolean channel_entry;
   gboolean monitor_mode;
   int channel_tens;
+  guint refresh_source;
+  guint refresh_mask;
+  char *active_backend;
   char *server_address;
 };
 
@@ -54,6 +57,7 @@ G_DEFINE_FINAL_TYPE(TntWindow, tnt_window, ADW_TYPE_APPLICATION_WINDOW)
 
 static void update_channel_count(TntWindow *self, guint count);
 static void reset_draft_editor(TntWindow *self);
+static void update_main_layout(TntWindow *self);
 
 static void
 set_view_text(GtkTextView *view, const GString *text)
@@ -71,6 +75,65 @@ set_view_text(GtkTextView *view, const GString *text)
 }
 
 static void
+scroll_view_to_top(GtkTextView *view)
+{
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer(view);
+  GtkTextIter start;
+
+  gtk_text_buffer_get_start_iter(buffer, &start);
+  gtk_text_view_scroll_to_iter(view, &start, 0.0, TRUE, 0.0, 0.0);
+}
+
+static void
+scroll_view_to_bottom(GtkTextView *view)
+{
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer(view);
+  GtkTextIter end;
+
+  gtk_text_buffer_get_end_iter(buffer, &end);
+  gtk_text_view_scroll_to_iter(view, &end, 0.0, TRUE, 1.0, 1.0);
+}
+
+static void
+scroll_view_page(GtkTextView *view, gboolean up)
+{
+  GtkAdjustment *adjustment =
+      gtk_scrolled_window_get_vadjustment(
+          GTK_SCROLLED_WINDOW(gtk_widget_get_parent(GTK_WIDGET(view))));
+  double page = gtk_adjustment_get_page_size(adjustment);
+  double lower = gtk_adjustment_get_lower(adjustment);
+  double upper = gtk_adjustment_get_upper(adjustment) - page;
+  double value = gtk_adjustment_get_value(adjustment) + (up ? -page : page);
+
+  gtk_adjustment_set_value(adjustment, CLAMP(value, lower, upper));
+}
+
+static gboolean
+view_scroll_key_pressed(GtkEventControllerKey *controller,
+                        guint                  keyval,
+                        guint                  keycode,
+                        GdkModifierType        state,
+                        gpointer               user_data)
+{
+  GtkTextView *view = GTK_TEXT_VIEW(user_data);
+
+  (void)controller;
+  (void)keycode;
+  (void)state;
+  if (keyval == GDK_KEY_Page_Up)
+    scroll_view_page(view, TRUE);
+  else if (keyval == GDK_KEY_Page_Down)
+    scroll_view_page(view, FALSE);
+  else if (keyval == GDK_KEY_Home)
+    scroll_view_to_top(view);
+  else if (keyval == GDK_KEY_End)
+    scroll_view_to_bottom(view);
+  else
+    return FALSE;
+  return TRUE;
+}
+
+static void
 backend_clicked(GtkButton *button, gpointer user_data)
 {
   (void)button;
@@ -83,10 +146,39 @@ append_history(TntWindow *self, GString *history, GtkTextView *view,
 {
   g_autofree char *status = NULL;
 
+  (void)view;
   g_string_append(history, text);
   status = g_strdup_printf("BACKSCROLL %u", (guint)strlen(history->str));
   gtk_label_set_text(self->history_status, status);
-  set_view_text(view, history);
+}
+
+static gboolean
+refresh_active_views(gpointer user_data)
+{
+  TntWindow *self = TNT_WINDOW(user_data);
+
+  self->refresh_source = 0;
+  if (self->refresh_mask & 1) {
+    set_view_text(self->input_history_view,
+                  self->input_history[self->active_channel]);
+    reset_draft_editor(self);
+  }
+  if (self->refresh_mask & 2)
+    set_view_text(self->transcript_view,
+                  self->output_history[self->active_channel]);
+  if (self->refresh_mask & 4)
+    set_view_text(self->monitor_view, self->monitor_history);
+  self->refresh_mask = 0;
+  return G_SOURCE_REMOVE;
+}
+
+static void
+schedule_refresh(TntWindow *self, guint mask)
+{
+  self->refresh_mask |= mask;
+  if (self->refresh_source == 0)
+    self->refresh_source =
+        g_idle_add(refresh_active_views, self);
 }
 
 static void
@@ -119,6 +211,19 @@ reset_draft_editor(TntWindow *self)
   else
     gtk_text_buffer_move_mark(buffer, self->draft_mark, &end);
   gtk_text_buffer_place_cursor(buffer, &end);
+  if (gtk_text_buffer_get_char_count(buffer) > 0) {
+    GtkTextIter previous = end;
+
+    gtk_text_iter_backward_char(&previous);
+    if (gtk_text_iter_get_char(&previous) != '\n') {
+      GtkTextIter insert = end;
+      GtkTextBuffer *draft = gtk_text_view_get_buffer(
+          self->input_history_view);
+
+      gtk_text_buffer_insert(draft, &insert, "\n", -1);
+      gtk_text_buffer_get_end_iter(draft, &end);
+    }
+  }
   gtk_text_view_scroll_to_iter(self->input_history_view, &end, 0.0, TRUE,
                                1.0, 1.0);
 }
@@ -388,6 +493,12 @@ client_snapshot(TntClient *client, JsonObject *snapshot, gpointer user_data)
     const char *backend = json_object_get_string_member(snapshot, "backend");
     gboolean enabled = backend[0] != '\0';
 
+    if (g_strcmp0(self->active_backend, backend) != 0) {
+      g_string_truncate(self->monitor_history, 0);
+      set_view_text(self->monitor_view, self->monitor_history);
+    }
+    g_free(self->active_backend);
+    self->active_backend = g_strdup(backend);
     gtk_widget_set_visible(GTK_WIDGET(self->backend_button), enabled);
     gtk_button_set_label(self->backend_button,
                          g_str_equal(backend, "CB") ? "[AFU]" : "[CB]");
@@ -435,9 +546,11 @@ client_data(TntClient  *client,
   if (self->output_history[channel] == NULL)
     self->output_history[channel] = g_string_new("");
   g_string_append(self->output_history[channel], data);
-  if (channel == self->active_channel)
+  if (channel == self->active_channel) {
     append_history(self, self->output_history[channel],
                    self->transcript_view, "");
+    schedule_refresh(self, 2);
+  }
 }
 
 static void
@@ -455,8 +568,9 @@ client_input(TntClient  *client,
     self->input_history[channel] = g_string_new("");
   g_string_append(self->input_history[channel], data);
   if (channel == self->active_channel) {
-    set_view_text(self->input_history_view, self->input_history[channel]);
-    reset_draft_editor(self);
+    append_history(self, self->input_history[channel],
+                   self->input_history_view, "");
+    schedule_refresh(self, 1);
   }
 }
 
@@ -467,7 +581,15 @@ client_monitor(TntClient *client, const char *data, gpointer user_data)
   g_autofree char *line = g_strdup_printf("%s\n", data);
 
   (void)client;
+  if (self->active_backend != NULL && self->active_backend[0] != '\0') {
+    g_autofree char *prefix =
+        g_strdup_printf("[%s] ", self->active_backend);
+
+    if (!g_str_has_prefix(data, prefix))
+      return;
+  }
   append_history(self, self->monitor_history, self->monitor_view, line);
+  schedule_refresh(self, 4);
 }
 
 static void
@@ -620,6 +742,16 @@ monitor_clicked(GtkButton *button, gpointer user_data)
   gtk_widget_grab_focus(GTK_WIDGET(self->monitor_view));
 }
 
+static void
+monitor_action(GSimpleAction *action,
+               GVariant      *parameter,
+               gpointer       user_data)
+{
+  (void)action;
+  (void)parameter;
+  monitor_clicked(NULL, TNT_WINDOW(user_data));
+}
+
 static gboolean
 window_key_pressed(GtkEventControllerKey *controller,
                    guint                  keyval,
@@ -680,6 +812,7 @@ window_key_pressed(GtkEventControllerKey *controller,
 static const GActionEntry window_actions[] = {
   {"connect", connect_activated, NULL, NULL, NULL, {0, 0, 0}},
   {"disconnect", disconnect_activated, NULL, NULL, NULL, {0, 0, 0}},
+  {"monitor", monitor_action, NULL, NULL, NULL, {0, 0, 0}},
 };
 
 static void
@@ -688,7 +821,10 @@ tnt_window_dispose(GObject *object)
   TntWindow *self = TNT_WINDOW(object);
 
   g_clear_object(&self->client);
+  if (self->refresh_source != 0)
+    g_source_remove(self->refresh_source);
   g_clear_pointer(&self->server_address, g_free);
+  g_clear_pointer(&self->active_backend, g_free);
   g_clear_pointer(&self->monitor_history, free_gstring);
   for (int i = 0; i < TNT_MAX_CHANNELS; i++) {
     g_clear_pointer(&self->input_history[i], free_gstring);
@@ -732,6 +868,8 @@ tnt_window_class_init(TntWindowClass *klass)
   gtk_widget_class_bind_template_child(widget_class, TntWindow, terminal_box);
   gtk_widget_class_bind_template_child(widget_class, TntWindow, status_box);
   gtk_widget_class_bind_template_child(widget_class, TntWindow, header_bar);
+  gtk_widget_class_add_binding_action(
+      widget_class, GDK_KEY_F11, 0, "win.monitor", NULL);
 }
 
 static void
@@ -788,7 +926,21 @@ tnt_window_init(TntWindow *self)
                    G_CALLBACK(draft_key_pressed), self);
   gtk_widget_add_controller(GTK_WIDGET(self->input_history_view),
                             draft_controller);
+  GtkTextView *scroll_views[] = {
+    self->input_history_view,
+    self->transcript_view,
+    self->monitor_view,
+  };
+  for (guint i = 0; i < G_N_ELEMENTS(scroll_views); i++) {
+    GtkEventController *scroll_controller = gtk_event_controller_key_new();
+
+    g_signal_connect(scroll_controller, "key-pressed",
+                     G_CALLBACK(view_scroll_key_pressed), scroll_views[i]);
+    gtk_widget_add_controller(GTK_WIDGET(scroll_views[i]), scroll_controller);
+  }
   GtkEventController *key_controller = gtk_event_controller_key_new();
+  gtk_event_controller_set_propagation_phase(key_controller,
+                                             GTK_PHASE_CAPTURE);
   g_signal_connect(key_controller, "key-pressed",
                    G_CALLBACK(window_key_pressed), self);
   gtk_widget_add_controller(GTK_WIDGET(self), key_controller);
