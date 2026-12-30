@@ -33,6 +33,7 @@ struct _TntWindow {
   gint64 channel_rx[TNT_MAX_CHANNELS];
   gint64 channel_tx[TNT_MAX_CHANNELS];
   gboolean channel_connected[TNT_MAX_CHANNELS];
+  gboolean channel_unread[TNT_MAX_CHANNELS];
   GtkButton *channel_buttons[TNT_MAX_CHANNELS];
   int active_channel;
   guint channel_count;
@@ -158,6 +159,21 @@ update_channel_status(TntWindow *self)
       gtk_widget_add_css_class(GTK_WIDGET(button), "tnt-connected");
     else
       gtk_widget_remove_css_class(GTK_WIDGET(button), "tnt-connected");
+    if (self->channel_connected[channel] &&
+        self->channel_calls[channel] != NULL &&
+        self->channel_calls[channel][0] != '\0') {
+      g_autofree char *display_call = self->channel_unread[channel]
+          ? g_ascii_strup(self->channel_calls[channel], 6)
+          : g_ascii_strdown(self->channel_calls[channel], 6);
+      g_autofree char *label = g_strdup_printf("%-6.6s", display_call);
+
+      gtk_button_set_label(button, label);
+    }
+    else {
+      g_autofree char *label = g_strdup_printf("%02u:===", channel);
+
+      gtk_button_set_label(button, label);
+    }
   }
 }
 
@@ -305,6 +321,9 @@ client_snapshot(TntClient *client, JsonObject *snapshot, gpointer user_data)
         json_object_get_int_member(channel, "sent_frames");
     self->channel_connected[id] =
         g_str_equal(json_object_get_string_member(channel, "state"), "connected");
+    self->channel_unread[id] =
+        json_object_has_member(channel, "unread") &&
+        json_object_get_boolean_member(channel, "unread");
   }
   update_channel_count(self, json_array_get_length(channels));
   if (json_object_has_member(snapshot, "input_length"))
@@ -342,6 +361,9 @@ client_channel(TntClient *client, JsonObject *channel, gpointer user_data)
       json_object_get_int_member(channel, "sent_frames");
   self->channel_connected[id] =
       g_str_equal(json_object_get_string_member(channel, "state"), "connected");
+  self->channel_unread[id] =
+      json_object_has_member(channel, "unread") &&
+      json_object_get_boolean_member(channel, "unread");
   update_channel_status(self);
 }
 
