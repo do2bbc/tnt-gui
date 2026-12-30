@@ -582,6 +582,9 @@ client_data(TntClient  *client,
     return;
   if (self->output_history[channel] == NULL)
     self->output_history[channel] = g_string_new("");
+  if (self->sent_ranges[channel] == NULL)
+    self->sent_ranges[channel] =
+        g_array_new(FALSE, FALSE, sizeof(TntSentRange));
   if (g_str_equal(role, "sent")) {
     TntSentRange range = {
       g_utf8_strlen(self->output_history[channel]->str, -1),
