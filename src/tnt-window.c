@@ -467,3 +467,11 @@ tnt_window_new(TntApplication *application)
                       "application", application,
                       NULL);
 }
+
+void
+tnt_window_connect_address(TntWindow *self, const char *address)
+{
+  g_free(self->server_address);
+  self->server_address = g_strdup(address);
+  tnt_client_connect(self->client, self->server_address);
+}

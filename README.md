@@ -35,6 +35,12 @@ Run the development build with:
 build/src/tnt-gui
 ```
 
+Connect directly from the command line with:
+
+```sh
+build/src/tnt-gui --tnt-address unix:/path/to/tntsock
+```
+
 ## Connecting
 
 Start TNT as a daemon with a frontend socket, then select **Connect** and enter

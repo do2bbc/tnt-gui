@@ -40,17 +40,33 @@ static const GActionEntry application_actions[] = {
   {"about", show_about, NULL, NULL, NULL, {0, 0, 0}},
 };
 
-static void
-tnt_application_activate(GApplication *application)
+static TntWindow *
+activate_window(TntApplication *application)
 {
   GtkWindow *window;
 
   window = gtk_application_get_active_window(GTK_APPLICATION(application));
   if (window == NULL) {
-    window = GTK_WINDOW(tnt_window_new(TNT_APPLICATION(application)));
+    window = GTK_WINDOW(tnt_window_new(application));
   }
 
   gtk_window_present(window);
+  return TNT_WINDOW(window);
+}
+
+static int
+tnt_application_command_line(GApplication            *application,
+                             GApplicationCommandLine *command_line)
+{
+  TntApplication *self = TNT_APPLICATION(application);
+  GVariantDict *options = g_application_command_line_get_options_dict(
+      command_line);
+  const char *address = NULL;
+  TntWindow *window = activate_window(self);
+
+  if (g_variant_dict_lookup(options, "tnt-address", "&s", &address))
+    tnt_window_connect_address(window, address);
+  return 0;
 }
 
 static void
@@ -62,6 +78,9 @@ tnt_application_startup(GApplication *application)
                                   application_actions,
                                   G_N_ELEMENTS(application_actions),
                                   application);
+  g_application_add_main_option(
+      application, "tnt-address", 'c', G_OPTION_FLAG_NONE,
+      G_OPTION_ARG_STRING, "Connect to a TNT frontend", "ADDRESS");
 }
 
 static void
@@ -69,7 +88,7 @@ tnt_application_class_init(TntApplicationClass *klass)
 {
   GApplicationClass *application_class = G_APPLICATION_CLASS(klass);
 
-  application_class->activate = tnt_application_activate;
+  G_APPLICATION_CLASS(klass)->command_line = tnt_application_command_line;
   application_class->startup = tnt_application_startup;
 }
 
@@ -84,6 +103,6 @@ tnt_application_new(void)
 {
   return g_object_new(TNT_TYPE_APPLICATION,
                       "application-id", "de.do2bbc.TntGui",
-                      "flags", G_APPLICATION_DEFAULT_FLAGS,
+                      "flags", G_APPLICATION_HANDLES_COMMAND_LINE,
                       NULL);
 }
