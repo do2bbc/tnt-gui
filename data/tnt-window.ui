@@ -158,7 +158,7 @@
                 <property name="left-margin">6</property>
                 <property name="right-margin">6</property>
                 <property name="top-margin">4</property>
-                <property name="bottom-margin">4</property>
+                <property name="bottom-margin">18</property>
                 <style><class name="tnt-view"/><class name="tnt-monitor"/></style>
               </object>
             </property>

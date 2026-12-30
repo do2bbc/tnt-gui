@@ -39,6 +39,7 @@ struct _TntWindow {
   GString *output_history[TNT_MAX_CHANNELS];
   GArray *sent_ranges[TNT_MAX_CHANNELS];
   GString *monitor_history;
+  GArray *monitor_payload_ranges;
   char *channel_calls[TNT_MAX_CHANNELS];
   char *channel_mycalls[TNT_MAX_CHANNELS];
   gint64 channel_rx[TNT_MAX_CHANNELS];
@@ -108,9 +109,45 @@ render_output(TntWindow *self)
       gtk_text_buffer_get_iter_at_offset(buffer, &end, range.end);
       gtk_text_buffer_apply_tag(buffer, sent_tag, &start, &end);
     }
+
   }
   gtk_text_buffer_get_end_iter(buffer, &end);
   gtk_text_view_scroll_to_iter(self->transcript_view, &end,
+                               0.0, TRUE, 1.0, 1.0);
+}
+
+static void
+render_monitor(TntWindow *self)
+{
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer(self->monitor_view);
+  GtkTextTagTable *tags = gtk_text_buffer_get_tag_table(buffer);
+  GtkTextTag *header_tag =
+      gtk_text_tag_table_lookup(tags, "tnt-monitor-header");
+  GtkTextTag *payload_tag =
+      gtk_text_tag_table_lookup(tags, "tnt-monitor-payload");
+  GtkTextIter start;
+  GtkTextIter end;
+
+  gtk_text_buffer_set_text(buffer, self->monitor_history->str, -1);
+  gtk_text_buffer_get_bounds(buffer, &start, &end);
+  if (header_tag == NULL)
+    header_tag = gtk_text_buffer_create_tag(
+        buffer, "tnt-monitor-header", "foreground", "#69d6ff", NULL);
+  if (payload_tag == NULL)
+    payload_tag = gtk_text_buffer_create_tag(
+        buffer, "tnt-monitor-payload", "foreground", "#43d2ba", NULL);
+  gtk_text_buffer_apply_tag(buffer, header_tag, &start, &end);
+  for (guint i = 0; i < self->monitor_payload_ranges->len; i++) {
+    TntSentRange range =
+        g_array_index(self->monitor_payload_ranges, TntSentRange, i);
+
+    gtk_text_buffer_get_iter_at_offset(buffer, &start, range.start);
+    gtk_text_buffer_get_iter_at_offset(buffer, &end, range.end);
+    gtk_text_buffer_remove_tag(buffer, header_tag, &start, &end);
+    gtk_text_buffer_apply_tag(buffer, payload_tag, &start, &end);
+  }
+  gtk_text_buffer_get_end_iter(buffer, &end);
+  gtk_text_view_scroll_to_iter(self->monitor_view, &end,
                                0.0, TRUE, 1.0, 1.0);
 }
 
@@ -215,7 +252,7 @@ refresh_active_views(gpointer user_data)
   if (self->refresh_mask & 2)
     render_output(self);
   if (self->refresh_mask & 4)
-    set_view_text(self->monitor_view, self->monitor_history);
+    render_monitor(self);
   self->refresh_mask = 0;
   queue_scroll_to_bottom(self);
   return G_SOURCE_REMOVE;
@@ -542,7 +579,8 @@ client_snapshot(TntClient *client, JsonObject *snapshot, gpointer user_data)
 
     if (g_strcmp0(self->active_backend, backend) != 0) {
       g_string_truncate(self->monitor_history, 0);
-      set_view_text(self->monitor_view, self->monitor_history);
+      g_array_set_size(self->monitor_payload_ranges, 0);
+      render_monitor(self);
     }
     g_free(self->active_backend);
     self->active_backend = g_strdup(backend);
@@ -634,7 +672,10 @@ client_input(TntClient  *client,
 }
 
 static void
-client_monitor(TntClient *client, const char *data, gpointer user_data)
+client_monitor(TntClient  *client,
+               const char *data,
+               const char *role,
+               gpointer    user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
   g_autofree char *line = g_strdup_printf("%s\n", data);
@@ -646,6 +687,14 @@ client_monitor(TntClient *client, const char *data, gpointer user_data)
 
     if (!g_str_has_prefix(data, prefix))
       return;
+  }
+  if (g_str_equal(role, "payload")) {
+    TntSentRange range = {
+      g_utf8_strlen(self->monitor_history->str, -1),
+      0,
+    };
+    range.end = range.start + g_utf8_strlen(line, -1);
+    g_array_append_val(self->monitor_payload_ranges, range);
   }
   append_history(self, self->monitor_history, self->monitor_view, line);
   schedule_refresh(self, 4);
@@ -904,6 +953,7 @@ tnt_window_dispose(GObject *object)
   g_clear_pointer(&self->server_address, g_free);
   g_clear_pointer(&self->active_backend, g_free);
   g_clear_pointer(&self->monitor_history, free_gstring);
+  g_clear_pointer(&self->monitor_payload_ranges, g_array_unref);
   for (int i = 0; i < TNT_MAX_CHANNELS; i++) {
     g_clear_pointer(&self->input_history[i], free_gstring);
     g_clear_pointer(&self->output_history[i], free_gstring);
@@ -968,6 +1018,8 @@ tnt_window_init(TntWindow *self)
       G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(self),
                                                  "disconnect"));
   self->monitor_history = g_string_new("");
+  self->monitor_payload_ranges =
+      g_array_new(FALSE, FALSE, sizeof(TntSentRange));
   for (int channel = 0; channel < TNT_MAX_CHANNELS; channel++) {
     self->input_history[channel] = g_string_new("");
     self->output_history[channel] = g_string_new("");
