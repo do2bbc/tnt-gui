@@ -312,6 +312,24 @@ tnt_client_send_command(TntClient *self, const char *command)
   write_message(self, object);
 }
 
+void
+tnt_client_type_input(TntClient *self, int channel, const char *data)
+{
+  g_autoptr(JsonObject) object = channel_request("input", channel);
+
+  json_object_set_string_member(object, "data", data);
+  write_message(self, object);
+}
+
+void
+tnt_client_switch_backend(TntClient *self)
+{
+  g_autoptr(JsonObject) object = json_object_new();
+
+  json_object_set_string_member(object, "type", "backend");
+  write_message(self, object);
+}
+
 static JsonObject *
 channel_request(const char *type, int channel)
 {

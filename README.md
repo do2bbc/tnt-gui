@@ -17,6 +17,12 @@ bottom, and status/backscroll information below. It does not parse terminal
 escape sequences; the legacy `tnt` and `tntc` clients remain usable
 independently.
 
+The upper pane is the editable prewrite buffer: earlier lines are protected,
+the cursor stays after the current line, and Enter submits that line through
+TNT's normal input editor. F1-F10, F11 and F12 select channels, monitor and
+command mode. The bottom channel strip displays the TNT 10-channel window and
+the opposite backend (`[AFU]` while CB is active, `[CB]` while AFU is active).
+
 ## Dependencies
 
 On Debian or Ubuntu:

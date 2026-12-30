@@ -10,8 +10,7 @@ struct _TntWindow {
   GtkButton *connect_button;
   GtkButton *command_button;
   GtkButton *monitor_button;
-  GtkButton *send_button;
-  GtkEntry *message_entry;
+  GtkButton *backend_button;
   GtkBox *channel_bar;
   GtkLabel *connection_status;
   GtkLabel *channel_status;
@@ -21,6 +20,8 @@ struct _TntWindow {
   GtkTextView *input_history_view;
   GtkTextView *transcript_view;
   GtkTextView *monitor_view;
+  GtkTextMark *draft_mark;
+  int input_length;
 
   GSimpleAction *disconnect_action;
   TntClient *client;
@@ -42,6 +43,9 @@ struct _TntWindow {
 
 G_DEFINE_FINAL_TYPE(TntWindow, tnt_window, ADW_TYPE_APPLICATION_WINDOW)
 
+static void update_channel_count(TntWindow *self, guint count);
+static void reset_draft_editor(TntWindow *self);
+
 static void
 set_view_text(GtkTextView *view, const GString *text)
 {
@@ -54,6 +58,14 @@ set_view_text(GtkTextView *view, const GString *text)
     gtk_text_buffer_get_end_iter(buffer, &end);
     gtk_text_view_scroll_to_iter(view, &end, 0.0, TRUE, 1.0, 1.0);
   }
+
+}
+
+static void
+backend_clicked(GtkButton *button, gpointer user_data)
+{
+  (void)button;
+  tnt_client_switch_backend(TNT_WINDOW(user_data)->client);
 }
 
 static void
@@ -72,6 +84,34 @@ static void
 free_gstring(GString *string)
 {
   g_string_free(string, TRUE);
+}
+
+static void
+reset_draft_editor(TntWindow *self)
+{
+  GtkTextBuffer *buffer =
+      gtk_text_view_get_buffer(self->input_history_view);
+  GtkTextTagTable *tags = gtk_text_buffer_get_tag_table(buffer);
+  GtkTextTag *history_tag =
+      gtk_text_tag_table_lookup(tags, "tnt-history");
+  GtkTextIter start;
+  GtkTextIter end;
+
+  gtk_text_buffer_get_start_iter(buffer, &start);
+  gtk_text_buffer_get_end_iter(buffer, &end);
+  if (history_tag == NULL) {
+    history_tag = gtk_text_buffer_create_tag(
+        buffer, "tnt-history", "editable", FALSE, "editable-set", TRUE, NULL);
+  }
+  gtk_text_buffer_apply_tag(buffer, history_tag, &start, &end);
+  if (self->draft_mark == NULL)
+    self->draft_mark = gtk_text_buffer_create_mark(
+        buffer, "tnt-draft-start", &end, TRUE);
+  else
+    gtk_text_buffer_move_mark(buffer, self->draft_mark, &end);
+  gtk_text_buffer_place_cursor(buffer, &end);
+  gtk_text_view_scroll_to_iter(self->input_history_view, &end, 0.0, TRUE,
+                               1.0, 1.0);
 }
 
 static void
@@ -133,6 +173,8 @@ show_channel(TntWindow *self, int channel)
   set_view_text(self->input_history_view, self->input_history[channel]);
   set_view_text(self->transcript_view, self->output_history[channel]);
   update_channel_status(self);
+  reset_draft_editor(self);
+  update_channel_count(self, self->channel_count);
   if (self->connected)
     tnt_client_select_channel(self->client, channel);
 }
@@ -145,8 +187,7 @@ set_connected(TntWindow *self, gboolean connected)
                      connected ? "*C*" : "*--*");
   gtk_button_set_label(self->connect_button,
                        connected ? "Disconnect" : "Connect");
-  gtk_widget_set_sensitive(GTK_WIDGET(self->message_entry), connected);
-  gtk_widget_set_sensitive(GTK_WIDGET(self->send_button), connected);
+  gtk_widget_set_sensitive(GTK_WIDGET(self->input_history_view), connected);
   gtk_widget_set_sensitive(GTK_WIDGET(self->command_button), connected);
   gtk_widget_set_sensitive(GTK_WIDGET(self->monitor_button), connected);
   g_simple_action_set_enabled(self->disconnect_action, connected);
@@ -159,7 +200,7 @@ channel_button_clicked(GtkButton *button, gpointer user_data)
   int channel = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "channel"));
 
   show_channel(self, channel);
-  gtk_entry_grab_focus_without_selecting(self->message_entry);
+  gtk_widget_grab_focus(GTK_WIDGET(self->input_history_view));
 }
 
 static void
@@ -177,9 +218,17 @@ clear_channel_buttons(TntWindow *self)
 static void
 update_channel_count(TntWindow *self, guint count)
 {
+  guint first = self->active_channel > 0
+                    ? ((guint)(self->active_channel - 1) / 10) * 10 + 1
+                    : 1;
+  guint last;
+
   clear_channel_buttons(self);
   self->channel_count = MIN(count, TNT_MAX_CHANNELS);
-  for (guint channel = 0; channel < self->channel_count; channel++) {
+  last = MIN(first + 9, self->channel_count - 1);
+  if (self->channel_count == 0)
+    return;
+  for (guint channel = first; channel <= last; channel++) {
     g_autofree char *label = g_strdup_printf("%02u", channel);
     g_autofree char *tooltip =
         channel <= 9 ? g_strdup_printf("Channel %u / F%u", channel,
@@ -258,7 +307,18 @@ client_snapshot(TntClient *client, JsonObject *snapshot, gpointer user_data)
         g_str_equal(json_object_get_string_member(channel, "state"), "connected");
   }
   update_channel_count(self, json_array_get_length(channels));
+  if (json_object_has_member(snapshot, "input_length"))
+    self->input_length =
+        json_object_get_int_member(snapshot, "input_length");
   show_channel(self, self->active_channel);
+  if (json_object_has_member(snapshot, "backend")) {
+    const char *backend = json_object_get_string_member(snapshot, "backend");
+    gboolean enabled = backend[0] != '\0';
+
+    gtk_widget_set_visible(GTK_WIDGET(self->backend_button), enabled);
+    gtk_button_set_label(self->backend_button,
+                         g_str_equal(backend, "CB") ? "[AFU]" : "[CB]");
+  }
 }
 
 static void
@@ -318,9 +378,10 @@ client_input(TntClient  *client,
   if (self->input_history[channel] == NULL)
     self->input_history[channel] = g_string_new("");
   g_string_append(self->input_history[channel], data);
-  if (channel == self->active_channel)
-    append_history(self, self->input_history[channel],
-                   self->input_history_view, "");
+  if (channel == self->active_channel) {
+    set_view_text(self->input_history_view, self->input_history[channel]);
+    reset_draft_editor(self);
+  }
 }
 
 static void
@@ -414,25 +475,46 @@ connect_button_clicked(GtkButton *button, gpointer user_data)
 static void
 send_message(TntWindow *self)
 {
-  const char *text = gtk_editable_get_text(GTK_EDITABLE(self->message_entry));
-  g_autofree char *display = g_strdup_printf("%s\r\n", text);
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer(self->input_history_view);
+  GtkTextIter start;
+  GtkTextIter end;
+  g_autofree char *text = NULL;
+  g_autofree char *display = NULL;
 
-  if (!self->connected || text[0] == '\0')
+  if (!self->connected || self->draft_mark == NULL)
     return;
+  gtk_text_buffer_get_iter_at_mark(buffer, &start, self->draft_mark);
+  gtk_text_buffer_get_end_iter(buffer, &end);
+  text = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+  g_strchomp(text);
+  if (text[0] == '\0' || (int)strlen(text) >= self->input_length)
+    return;
+  display = g_strdup_printf("%s\r\n", text);
   if (self->command_mode)
     tnt_client_send_command(self->client, text);
   else
-    tnt_client_send_data(self->client, self->active_channel, display);
-  append_history(self, self->input_history[self->active_channel],
-                 self->input_history_view, display);
-  gtk_editable_set_text(GTK_EDITABLE(self->message_entry), "");
+    tnt_client_type_input(self->client, self->active_channel, text);
+  g_string_append(self->input_history[self->active_channel], display);
+  set_view_text(self->input_history_view,
+                self->input_history[self->active_channel]);
+  reset_draft_editor(self);
 }
 
-static void
-send_clicked(GtkButton *button, gpointer user_data)
+static gboolean
+draft_key_pressed(GtkEventControllerKey *controller,
+                  guint                  keyval,
+                  guint                  keycode,
+                  GdkModifierType        state,
+                  gpointer               user_data)
 {
-  (void)button;
-  send_message(TNT_WINDOW(user_data));
+  (void)controller;
+  (void)keycode;
+  (void)state;
+  if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) {
+    send_message(TNT_WINDOW(user_data));
+    return TRUE;
+  }
+  return FALSE;
 }
 
 static void
@@ -444,7 +526,7 @@ command_clicked(GtkButton *button, gpointer user_data)
   self->command_mode = TRUE;
   tnt_client_select_mode(self->client, "command");
   update_channel_status(self);
-  gtk_entry_grab_focus_without_selecting(self->message_entry);
+  gtk_widget_grab_focus(GTK_WIDGET(self->input_history_view));
 }
 
 static void
@@ -521,8 +603,7 @@ tnt_window_class_init(TntWindowClass *klass)
   gtk_widget_class_bind_template_child(widget_class, TntWindow, connect_button);
   gtk_widget_class_bind_template_child(widget_class, TntWindow, command_button);
   gtk_widget_class_bind_template_child(widget_class, TntWindow, monitor_button);
-  gtk_widget_class_bind_template_child(widget_class, TntWindow, send_button);
-  gtk_widget_class_bind_template_child(widget_class, TntWindow, message_entry);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, backend_button);
   gtk_widget_class_bind_template_child(widget_class, TntWindow, channel_bar);
   gtk_widget_class_bind_template_child(widget_class, TntWindow,
                                        connection_status);
@@ -561,6 +642,7 @@ tnt_window_init(TntWindow *self)
     self->output_history[channel] = g_string_new("");
   }
   self->active_channel = 1;
+  self->input_length = 80;
   self->client = tnt_client_new();
   g_signal_connect(self->client, "connected",
                    G_CALLBACK(client_connected), self);
@@ -585,10 +667,13 @@ tnt_window_init(TntWindow *self)
                    G_CALLBACK(command_clicked), self);
   g_signal_connect(self->monitor_button, "clicked",
                    G_CALLBACK(monitor_clicked), self);
-  g_signal_connect(self->send_button, "clicked",
-                   G_CALLBACK(send_clicked), self);
-  g_signal_connect(self->message_entry, "activate",
-                   G_CALLBACK(send_clicked), self);
+  g_signal_connect(self->backend_button, "clicked",
+                   G_CALLBACK(backend_clicked), self);
+  GtkEventController *draft_controller = gtk_event_controller_key_new();
+  g_signal_connect(draft_controller, "key-pressed",
+                   G_CALLBACK(draft_key_pressed), self);
+  gtk_widget_add_controller(GTK_WIDGET(self->input_history_view),
+                            draft_controller);
   GtkEventController *key_controller = gtk_event_controller_key_new();
   g_signal_connect(key_controller, "key-pressed",
                    G_CALLBACK(window_key_pressed), self);

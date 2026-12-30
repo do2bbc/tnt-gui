@@ -53,8 +53,8 @@
                     <property name="vexpand">True</property>
                     <property name="child">
                       <object class="GtkTextView" id="input_history_view">
-                        <property name="editable">False</property>
-                        <property name="cursor-visible">False</property>
+                        <property name="editable">True</property>
+                        <property name="cursor-visible">True</property>
                         <property name="wrap-mode">char</property>
                         <property name="monospace">True</property>
                         <property name="left-margin">6</property>
@@ -64,24 +64,6 @@
                         <style><class name="tnt-view"/><class name="tnt-input"/></style>
                       </object>
                     </property>
-                  </object>
-                </child>
-                <child>
-                  <object class="GtkBox">
-                    <property name="spacing">6</property>
-                    <child>
-                      <object class="GtkEntry" id="message_entry">
-                        <property name="hexpand">True</property>
-                        <property name="placeholder-text">TNT input - Enter sends</property>
-                        <style><class name="tnt-entry"/></style>
-                      </object>
-                    </child>
-                    <child>
-                      <object class="GtkButton" id="send_button">
-                        <property name="label">Send</property>
-                        <style><class name="flat"/></style>
-                      </object>
-                    </child>
                   </object>
                 </child>
               </object>
@@ -140,6 +122,13 @@
                     <property name="spacing">0</property>
                   </object>
                 </property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="backend_button">
+                <property name="visible">False</property>
+                <property name="label">[CB]</property>
+                <style><class name="tnt-channel"/></style>
               </object>
             </child>
             <child>
