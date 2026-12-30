@@ -4,6 +4,11 @@
 
 #define TNT_MAX_CHANNELS 256
 
+typedef struct {
+  gint start;
+  gint end;
+} TntSentRange;
+
 struct _TntWindow {
   AdwApplicationWindow parent_instance;
 
@@ -32,6 +37,7 @@ struct _TntWindow {
   TntClient *client;
   GString *input_history[TNT_MAX_CHANNELS];
   GString *output_history[TNT_MAX_CHANNELS];
+  GArray *sent_ranges[TNT_MAX_CHANNELS];
   GString *monitor_history;
   char *channel_calls[TNT_MAX_CHANNELS];
   char *channel_mycalls[TNT_MAX_CHANNELS];
@@ -61,6 +67,8 @@ static void update_main_layout(TntWindow *self);
 static void scroll_active_to_bottom(TntWindow *self);
 static void scroll_view_to_bottom(GtkTextView *view);
 
+static void render_output(TntWindow *self);
+
 static void
 set_view_text(GtkTextView *view, const GString *text)
 {
@@ -73,6 +81,36 @@ set_view_text(GtkTextView *view, const GString *text)
     gtk_text_buffer_get_end_iter(buffer, &end);
     gtk_text_view_scroll_to_iter(view, &end, 0.0, TRUE, 1.0, 1.0);
   }
+}
+
+static void
+render_output(TntWindow *self)
+{
+  GtkTextBuffer *buffer =
+      gtk_text_view_get_buffer(self->transcript_view);
+  GtkTextTagTable *tags = gtk_text_buffer_get_tag_table(buffer);
+  GtkTextTag *sent_tag = gtk_text_tag_table_lookup(tags, "tnt-sent");
+  GtkTextIter end;
+  GString *history = self->output_history[self->active_channel];
+  GArray *ranges = self->sent_ranges[self->active_channel];
+
+  gtk_text_buffer_set_text(buffer, history != NULL ? history->str : "", -1);
+  if (sent_tag == NULL)
+    sent_tag = gtk_text_buffer_create_tag(
+        buffer, "tnt-sent", "foreground", "#fff27a", NULL);
+  if (ranges != NULL) {
+    for (guint i = 0; i < ranges->len; i++) {
+      TntSentRange range = g_array_index(ranges, TntSentRange, i);
+      GtkTextIter start;
+
+      gtk_text_buffer_get_iter_at_offset(buffer, &start, range.start);
+      gtk_text_buffer_get_iter_at_offset(buffer, &end, range.end);
+      gtk_text_buffer_apply_tag(buffer, sent_tag, &start, &end);
+    }
+  }
+  gtk_text_buffer_get_end_iter(buffer, &end);
+  gtk_text_view_scroll_to_iter(self->transcript_view, &end,
+                               0.0, TRUE, 1.0, 1.0);
 }
 
 static void
@@ -165,8 +203,7 @@ refresh_active_views(gpointer user_data)
     reset_draft_editor(self);
   }
   if (self->refresh_mask & 2)
-    set_view_text(self->transcript_view,
-                  self->output_history[self->active_channel]);
+    render_output(self);
   if (self->refresh_mask & 4)
     set_view_text(self->monitor_view, self->monitor_history);
   self->refresh_mask = 0;
@@ -332,8 +369,12 @@ show_channel(TntWindow *self, int channel)
     self->input_history[channel] = g_string_new("");
   if (self->output_history[channel] == NULL)
     self->output_history[channel] = g_string_new("");
+  if (self->sent_ranges[channel] == NULL) {
+    self->sent_ranges[channel] =
+        g_array_new(FALSE, FALSE, sizeof(TntSentRange));
+  }
   set_view_text(self->input_history_view, self->input_history[channel]);
-  set_view_text(self->transcript_view, self->output_history[channel]);
+  render_output(self);
   update_channel_status(self);
   update_main_layout(self);
   reset_draft_editor(self);
@@ -531,6 +572,7 @@ static void
 client_data(TntClient  *client,
             int         channel,
             const char *data,
+            const char *role,
             gpointer    user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
@@ -540,6 +582,14 @@ client_data(TntClient  *client,
     return;
   if (self->output_history[channel] == NULL)
     self->output_history[channel] = g_string_new("");
+  if (g_str_equal(role, "sent")) {
+    TntSentRange range = {
+      g_utf8_strlen(self->output_history[channel]->str, -1),
+      0,
+    };
+    range.end = range.start + g_utf8_strlen(data, -1);
+    g_array_append_val(self->sent_ranges[channel], range);
+  }
   g_string_append(self->output_history[channel], data);
   if (channel == self->active_channel) {
     append_history(self, self->output_history[channel],
@@ -843,6 +893,7 @@ tnt_window_dispose(GObject *object)
   for (int i = 0; i < TNT_MAX_CHANNELS; i++) {
     g_clear_pointer(&self->input_history[i], free_gstring);
     g_clear_pointer(&self->output_history[i], free_gstring);
+    g_clear_pointer(&self->sent_ranges[i], g_array_unref);
     g_clear_pointer(&self->channel_calls[i], g_free);
     g_clear_pointer(&self->channel_mycalls[i], g_free);
   }

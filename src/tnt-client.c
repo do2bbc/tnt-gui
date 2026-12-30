@@ -112,9 +112,13 @@ handle_message(TntClient *self, const char *line)
                   json_object_get_object_member(object, "channel"));
   }
   else if (g_str_equal(type, "data")) {
+    const char *role = json_object_has_member(object, "role")
+                           ? json_object_get_string_member(object, "role")
+                           : "received";
     g_signal_emit(self, signals[SIGNAL_DATA], 0,
                   json_object_get_int_member(object, "channel"),
-                  json_object_get_string_member(object, "data"));
+                  json_object_get_string_member(object, "data"),
+                  role);
   }
   else if (g_str_equal(type, "input")) {
     g_signal_emit(self, signals[SIGNAL_INPUT], 0,
@@ -389,7 +393,8 @@ tnt_client_class_init(TntClientClass *klass)
                    NULL, NULL, NULL, G_TYPE_NONE, 1, JSON_TYPE_OBJECT);
   signals[SIGNAL_DATA] =
       g_signal_new("data", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
-                   NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_INT, G_TYPE_STRING);
+                   NULL, NULL, NULL, G_TYPE_NONE, 3,
+                   G_TYPE_INT, G_TYPE_STRING, G_TYPE_STRING);
   signals[SIGNAL_INPUT] =
       g_signal_new("input", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
                    NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_INT, G_TYPE_STRING);
