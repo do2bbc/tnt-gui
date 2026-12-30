@@ -20,6 +20,11 @@ struct _TntWindow {
   GtkTextView *input_history_view;
   GtkTextView *transcript_view;
   GtkTextView *monitor_view;
+  GtkPaned *main_paned;
+  GtkScrolledWindow *monitor_scrolled;
+  GtkBox *terminal_box;
+  GtkBox *status_box;
+  AdwHeaderBar *header_bar;
   GtkTextMark *draft_mark;
   int input_length;
 
@@ -40,6 +45,7 @@ struct _TntWindow {
   gboolean connected;
   gboolean command_mode;
   gboolean channel_entry;
+  gboolean monitor_mode;
   int channel_tens;
   char *server_address;
 };
@@ -190,10 +196,37 @@ update_channel_status(TntWindow *self)
 }
 
 static void
+update_main_layout(TntWindow *self)
+{
+  gtk_widget_set_visible(GTK_WIDGET(self->main_paned), !self->monitor_mode);
+  gtk_widget_set_visible(GTK_WIDGET(self->header_bar), !self->monitor_mode);
+  gtk_scrolled_window_set_min_content_height(
+      self->monitor_scrolled, self->monitor_mode ? -1 : 150);
+  gtk_widget_set_vexpand(GTK_WIDGET(self->monitor_scrolled), self->monitor_mode);
+  if (self->monitor_mode) {
+    gtk_box_reorder_child_after(self->terminal_box,
+                                GTK_WIDGET(self->monitor_scrolled),
+                                GTK_WIDGET(self->main_paned));
+    gtk_box_reorder_child_after(self->terminal_box,
+                                GTK_WIDGET(self->status_box),
+                                GTK_WIDGET(self->monitor_scrolled));
+  }
+  else {
+    gtk_box_reorder_child_after(self->terminal_box,
+                                GTK_WIDGET(self->status_box),
+                                GTK_WIDGET(self->main_paned));
+    gtk_box_reorder_child_after(self->terminal_box,
+                                GTK_WIDGET(self->monitor_scrolled),
+                                GTK_WIDGET(self->status_box));
+  }
+}
+
+static void
 show_channel(TntWindow *self, int channel)
 {
   self->active_channel = channel;
   self->command_mode = FALSE;
+  self->monitor_mode = FALSE;
   self->channel_entry = FALSE;
   self->channel_tens = 0;
   if (self->input_history[channel] == NULL)
@@ -203,6 +236,7 @@ show_channel(TntWindow *self, int channel)
   set_view_text(self->input_history_view, self->input_history[channel]);
   set_view_text(self->transcript_view, self->output_history[channel]);
   update_channel_status(self);
+  update_main_layout(self);
   reset_draft_editor(self);
   update_channel_count(self, self->channel_count);
   if (self->connected)
@@ -312,11 +346,15 @@ client_snapshot(TntClient *client, JsonObject *snapshot, gpointer user_data)
 {
   TntWindow *self = TNT_WINDOW(user_data);
   JsonArray *channels = json_object_get_array_member(snapshot, "channels");
+  gboolean monitor_mode = FALSE;
 
   (void)client;
   if (json_object_has_member(snapshot, "active_channel"))
     self->active_channel =
         json_object_get_int_member(snapshot, "active_channel");
+  if (json_object_has_member(snapshot, "mode"))
+    monitor_mode = g_str_equal(
+      json_object_get_string_member(snapshot, "mode"), "monitor");
   for (guint i = 0; i < json_array_get_length(channels); i++) {
     JsonObject *channel = json_array_get_object_element(channels, i);
     gint64 id = json_object_get_int_member(channel, "id");
@@ -344,6 +382,8 @@ client_snapshot(TntClient *client, JsonObject *snapshot, gpointer user_data)
     self->input_length =
         json_object_get_int_member(snapshot, "input_length");
   show_channel(self, self->active_channel);
+  self->monitor_mode = monitor_mode;
+  update_main_layout(self);
   if (json_object_has_member(snapshot, "backend")) {
     const char *backend = json_object_get_string_member(snapshot, "backend");
     gboolean enabled = backend[0] != '\0';
@@ -560,8 +600,10 @@ command_clicked(GtkButton *button, gpointer user_data)
 
   (void)button;
   self->command_mode = TRUE;
+  self->monitor_mode = FALSE;
   tnt_client_select_mode(self->client, "command");
   update_channel_status(self);
+  update_main_layout(self);
   gtk_widget_grab_focus(GTK_WIDGET(self->input_history_view));
 }
 
@@ -572,7 +614,9 @@ monitor_clicked(GtkButton *button, gpointer user_data)
 
   (void)button;
   self->command_mode = FALSE;
+  self->monitor_mode = TRUE;
   tnt_client_select_mode(self->client, "monitor");
+  update_main_layout(self);
   gtk_widget_grab_focus(GTK_WIDGET(self->monitor_view));
 }
 
@@ -682,6 +726,12 @@ tnt_window_class_init(TntWindowClass *klass)
   gtk_widget_class_bind_template_child(widget_class, TntWindow,
                                        transcript_view);
   gtk_widget_class_bind_template_child(widget_class, TntWindow, monitor_view);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, main_paned);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow,
+                                       monitor_scrolled);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, terminal_box);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, status_box);
+  gtk_widget_class_bind_template_child(widget_class, TntWindow, header_bar);
 }
 
 static void
@@ -745,6 +795,7 @@ tnt_window_init(TntWindow *self)
 
   update_channel_count(self, 10);
   set_connected(self, FALSE);
+  update_main_layout(self);
 }
 
 TntWindow *

@@ -7,11 +7,11 @@
     <property name="default-height">985</property>
     <property name="title">TNT</property>
     <property name="content">
-      <object class="GtkBox">
+      <object class="GtkBox" id="terminal_box">
         <property name="orientation">vertical</property>
         <style><class name="tnt-terminal"/></style>
         <child>
-          <object class="AdwHeaderBar">
+          <object class="AdwHeaderBar" id="header_bar">
             <property name="show-title">False</property>
             <child type="start">
               <object class="GtkButton" id="connect_button">
@@ -101,7 +101,7 @@
           </object>
         </child>
         <child>
-          <object class="GtkBox">
+          <object class="GtkBox" id="status_box">
             <style><class name="tnt-status"/></style>
             <property name="spacing">4</property>
             <property name="margin-start">4</property>
@@ -146,8 +146,9 @@
           </object>
         </child>
         <child>
-          <object class="GtkScrolledWindow">
+          <object class="GtkScrolledWindow" id="monitor_scrolled">
             <property name="min-content-height">150</property>
+            <property name="vexpand">True</property>
             <property name="child">
               <object class="GtkTextView" id="monitor_view">
                 <property name="editable">False</property>
