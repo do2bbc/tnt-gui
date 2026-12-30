@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=TNT GUI
+Comment=Native graphical client for TNT
+Exec=tnt-gui
+Icon=de.do2bbc.TntGui
+Terminal=false
+Type=Application
+Categories=Network;HamRadio;
+StartupNotify=true

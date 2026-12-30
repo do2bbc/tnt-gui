@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/de/do2bbc/TntGui">
+    <file preprocess="xml-stripblanks">tnt-window.ui</file>
+  </gresource>
+</gresources>
