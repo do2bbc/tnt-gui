@@ -1,11 +1,11 @@
 .tnt-terminal {
   background: #000000;
-  color: #55e8d2;
+  color: #00ff00;
 }
 
 .tnt-view {
   background: #000000;
-  color: #43d2ba;
+  color: #00ff00;
   font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
   font-size: 12.5px;
 }
@@ -16,26 +16,26 @@
 }
 
 .tnt-input {
-  color: #43d2ba;
+  color: #00ff00;
 }
 
 .tnt-output {
-  color: #43d2ba;
+  color: #00ff00;
 }
 
 .tnt-monitor {
-  color: #69d6ff;
+  color: #00ffff;
 }
 
 .tnt-entry {
   background: #050505;
-  color: #43d2ba;
+  color: #00ff00;
   border-radius: 0;
   font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
 }
 
 .tnt-status {
-  background: #312f93;
+  background: #000080;
   color: #ffffff;
   min-height: 22px;
 }
@@ -43,7 +43,7 @@
 .tnt-channel-status {
   min-height: 21px;
   padding-left: 6px;
-  background: #312f93;
+  background: #000080;
   color: #ffffff;
   font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
   font-size: 11px;
@@ -68,15 +68,15 @@
 }
 
 .tnt-channel:hover {
-  background: #5450bd;
+  background: #0000a8;
 }
 
 .tnt-channel:checked,
 .tnt-channel.suggested-action {
-  background: #00a6b2;
+  background: #0000ff;
   color: #ffffff;
 }
 
 .tnt-connected {
-  color: #fff27a;
+  color: #ffff00;
 }

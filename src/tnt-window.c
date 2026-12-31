@@ -99,7 +99,7 @@ render_output(TntWindow *self)
   gtk_text_buffer_set_text(buffer, history != NULL ? history->str : "", -1);
   if (sent_tag == NULL)
     sent_tag = gtk_text_buffer_create_tag(
-        buffer, "tnt-sent", "foreground", "#fff27a", NULL);
+        buffer, "tnt-sent", "foreground", "#ffff00", NULL);
   if (ranges != NULL) {
     for (guint i = 0; i < ranges->len; i++) {
       TntSentRange range = g_array_index(ranges, TntSentRange, i);
@@ -132,10 +132,10 @@ render_monitor(TntWindow *self)
   gtk_text_buffer_get_bounds(buffer, &start, &end);
   if (header_tag == NULL)
     header_tag = gtk_text_buffer_create_tag(
-        buffer, "tnt-monitor-header", "foreground", "#69d6ff", NULL);
+        buffer, "tnt-monitor-header", "foreground", "#00ffff", NULL);
   if (payload_tag == NULL)
     payload_tag = gtk_text_buffer_create_tag(
-        buffer, "tnt-monitor-payload", "foreground", "#00e676", NULL);
+        buffer, "tnt-monitor-payload", "foreground", "#00ff00", NULL);
   gtk_text_buffer_apply_tag(buffer, header_tag, &start, &end);
   for (guint i = 0; i < self->monitor_payload_ranges->len; i++) {
     TntSentRange range =
@@ -279,10 +279,6 @@ reset_draft_editor(TntWindow *self)
   GString *history = self->input_history[self->active_channel];
   GtkTextBuffer *buffer =
       gtk_text_view_get_buffer(self->input_history_view);
-  GtkTextTagTable *tags = gtk_text_buffer_get_tag_table(buffer);
-  GtkTextTag *history_tag =
-      gtk_text_tag_table_lookup(tags, "tnt-history");
-  GtkTextIter start;
   GtkTextIter end;
 
   if (history != NULL && history->len > 0 &&
@@ -290,13 +286,7 @@ reset_draft_editor(TntWindow *self)
     g_string_append_c(history, '\n');
     gtk_text_buffer_set_text(buffer, history->str, -1);
   }
-  gtk_text_buffer_get_start_iter(buffer, &start);
   gtk_text_buffer_get_end_iter(buffer, &end);
-  if (history_tag == NULL) {
-    history_tag = gtk_text_buffer_create_tag(
-        buffer, "tnt-history", "editable", FALSE, "editable-set", TRUE, NULL);
-  }
-  gtk_text_buffer_apply_tag(buffer, history_tag, &start, &end);
   if (self->draft_mark == NULL)
     self->draft_mark = gtk_text_buffer_create_mark(
         buffer, "tnt-draft-start", &end, TRUE);
@@ -781,15 +771,23 @@ static void
 send_message(TntWindow *self)
 {
   GtkTextBuffer *buffer = gtk_text_view_get_buffer(self->input_history_view);
+  GtkTextIter cursor;
   GtkTextIter start;
   GtkTextIter end;
+  gboolean at_bottom;
   g_autofree char *text = NULL;
   g_autofree char *display = NULL;
 
-  if (!self->connected || self->draft_mark == NULL)
+  if (!self->connected)
     return;
-  gtk_text_buffer_get_iter_at_mark(buffer, &start, self->draft_mark);
-  gtk_text_buffer_get_end_iter(buffer, &end);
+  gtk_text_buffer_get_iter_at_mark(
+      buffer, &cursor,
+      gtk_text_buffer_get_insert(buffer));
+  start = cursor;
+  gtk_text_iter_set_line_offset(&start, 0);
+  end = start;
+  gtk_text_iter_forward_to_line_end(&end);
+  at_bottom = gtk_text_iter_is_end(&end);
   text = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
   g_strchomp(text);
   if (text[0] == '\0' || (int)strlen(text) >= self->input_length)
@@ -799,9 +797,18 @@ send_message(TntWindow *self)
     tnt_client_send_command(self->client, text);
   else
     tnt_client_type_input(self->client, self->active_channel, text);
-  g_string_append(self->input_history[self->active_channel], display);
-  set_view_text(self->input_history_view,
-                self->input_history[self->active_channel]);
+  if (at_bottom) {
+    g_string_append(self->input_history[self->active_channel], display);
+    set_view_text(self->input_history_view,
+                  self->input_history[self->active_channel]);
+  }
+  else {
+    GtkTextIter next = end;
+
+    if (gtk_text_iter_forward_line(&next))
+      gtk_text_buffer_place_cursor(buffer, &next);
+    return;
+  }
   reset_draft_editor(self);
 }
 
