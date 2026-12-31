@@ -18,6 +18,7 @@ enum {
   SIGNAL_SNAPSHOT,
   SIGNAL_CHANNEL,
   SIGNAL_STATUS,
+  SIGNAL_LAYOUT,
   SIGNAL_DATA,
   SIGNAL_INPUT,
   SIGNAL_MONITOR,
@@ -118,6 +119,9 @@ handle_message(TntClient *self, const char *line)
                   json_object_get_int_member(object, "channel"),
                   json_object_get_string_member(object, "data"),
                   json_object_get_int_member(object, "attribute"));
+  }
+  else if (g_str_equal(type, "layout")) {
+    g_signal_emit(self, signals[SIGNAL_LAYOUT], 0, object);
   }
   else if (g_str_equal(type, "data")) {
     const char *role = json_object_has_member(object, "role")
@@ -409,6 +413,9 @@ tnt_client_class_init(TntClientClass *klass)
       g_signal_new("status", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
                    NULL, NULL, NULL, G_TYPE_NONE, 4,
                    G_TYPE_STRING, G_TYPE_INT, G_TYPE_STRING, G_TYPE_INT);
+  signals[SIGNAL_LAYOUT] =
+      g_signal_new("layout", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
+                   NULL, NULL, NULL, G_TYPE_NONE, 1, JSON_TYPE_OBJECT);
   signals[SIGNAL_DATA] =
       g_signal_new("data", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
                    NULL, NULL, NULL, G_TYPE_NONE, 3,

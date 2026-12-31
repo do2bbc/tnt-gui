@@ -59,6 +59,10 @@ struct _TntWindow {
   guint refresh_source;
   guint refresh_mask;
   guint scroll_attempts;
+  int tnt_rows;
+  int tnt_input_lines;
+  int tnt_output_lines;
+  int tnt_monitor_lines;
   char *active_backend;
   char *server_address;
 };
@@ -402,6 +406,60 @@ update_main_layout(TntWindow *self)
                                 GTK_WIDGET(self->monitor_scrolled),
                                 GTK_WIDGET(self->status_box));
   }
+}
+
+static void
+apply_tnt_layout(TntWindow *self, JsonObject *layout)
+{
+  self->tnt_rows = json_object_get_int_member(layout, "rows");
+  self->tnt_input_lines = json_object_get_int_member(layout, "input_lines");
+  self->tnt_output_lines = json_object_get_int_member(layout, "output_lines");
+  self->tnt_monitor_lines = json_object_get_int_member(layout, "monitor_lines");
+}
+
+static void
+resize_tnt_layout(TntWindow *self)
+{
+  int rows = self->tnt_rows;
+  int input_lines = self->tnt_input_lines;
+  int output_lines = self->tnt_output_lines;
+  int monitor_lines = self->tnt_monitor_lines;
+  int total_channel_lines = input_lines + 1 + output_lines + 1;
+  int allocated = MAX(16, gtk_widget_get_height(GTK_WIDGET(self->terminal_box)));
+  int char_height = MAX(1, allocated / MAX(16, rows));
+
+  if (rows <= 0)
+    return;
+  gtk_paned_set_position(
+      self->main_paned,
+      (input_lines + 1) * char_height);
+  gtk_scrolled_window_set_min_content_height(
+      self->monitor_scrolled, monitor_lines * char_height);
+  gtk_widget_set_size_request(
+      GTK_WIDGET(self->monitor_scrolled), -1,
+      monitor_lines * char_height);
+  if (total_channel_lines > 0)
+    gtk_widget_set_vexpand(GTK_WIDGET(self->main_paned), TRUE);
+}
+
+static void
+client_layout(TntClient *client, JsonObject *layout, gpointer user_data)
+{
+  TntWindow *self = TNT_WINDOW(user_data);
+
+  (void)client;
+  apply_tnt_layout(self, layout);
+  resize_tnt_layout(self);
+  g_idle_add_once((GSourceOnceFunc)resize_tnt_layout, self);
+}
+
+static void
+window_size_allocate(GtkWidget *widget, gpointer user_data)
+{
+  TntWindow *self = TNT_WINDOW(user_data);
+
+  (void)widget;
+  resize_tnt_layout(self);
 }
 
 static void
@@ -1056,6 +1114,12 @@ tnt_window_init(TntWindow *self)
                    G_CALLBACK(client_channel), self);
   g_signal_connect(self->client, "status",
                    G_CALLBACK(client_status), self);
+  g_signal_connect(self->client, "layout",
+                   G_CALLBACK(client_layout), self);
+  g_signal_connect(self, "map",
+                   G_CALLBACK(window_size_allocate), self);
+  g_signal_connect(self, "notify::height",
+                   G_CALLBACK(window_size_allocate), self);
   g_signal_connect(self->client, "data",
                    G_CALLBACK(client_data), self);
   g_signal_connect(self->client, "input",
