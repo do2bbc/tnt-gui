@@ -39,6 +39,8 @@ struct _TntWindow {
   GString *output_history[TNT_MAX_CHANNELS];
   GArray *sent_ranges[TNT_MAX_CHANNELS];
   GString *monitor_history;
+  char *global_status_line;
+  char *channel_status_lines[TNT_MAX_CHANNELS];
   GArray *monitor_payload_ranges;
   char *channel_calls[TNT_MAX_CHANNELS];
   char *channel_mycalls[TNT_MAX_CHANNELS];
@@ -70,6 +72,7 @@ static void scroll_active_to_bottom(TntWindow *self);
 static void scroll_view_to_bottom(GtkTextView *view);
 
 static void render_output(TntWindow *self);
+static void update_channel_status(TntWindow *self);
 
 static void
 set_view_text(GtkTextView *view, const GString *text)
@@ -83,6 +86,30 @@ set_view_text(GtkTextView *view, const GString *text)
     gtk_text_buffer_get_end_iter(buffer, &end);
     gtk_text_view_scroll_to_iter(view, &end, 0.0, TRUE, 1.0, 1.0);
   }
+
+}
+
+static void
+client_status(TntClient  *client,
+              const char *kind,
+              int         channel,
+              const char *data,
+              int         attribute,
+              gpointer    user_data)
+{
+  TntWindow *self = TNT_WINDOW(user_data);
+
+  (void)client;
+  (void)attribute;
+  if (g_str_equal(kind, "global")) {
+    g_free(self->global_status_line);
+    self->global_status_line = g_strdup(data);
+  }
+  else if (channel >= 0 && channel < TNT_MAX_CHANNELS) {
+    g_free(self->channel_status_lines[channel]);
+    self->channel_status_lines[channel] = g_strdup(data);
+  }
+  update_channel_status(self);
 }
 
 static void
@@ -301,43 +328,25 @@ static void
 update_channel_status(TntWindow *self)
 {
   const char *call = self->channel_calls[self->active_channel];
-  g_autofree char *status = NULL;
 
-  status = g_strdup(call != NULL && call[0] != '\0' ? call
-                                                     : "not connected");
-  gtk_label_set_text(self->channel_status, status);
-  if (call != NULL && call[0] != '\0') {
-    g_autofree char *detail = g_strdup_printf(
-        "CB %02d STAT: %s   My: %s   Rx:%" G_GINT64_FORMAT
-        " Tx:%" G_GINT64_FORMAT,
-        self->active_channel,
-        self->channel_connected[self->active_channel] ? "CONNECTED" : "DISCONNECTED",
-        self->channel_mycalls[self->active_channel] != NULL
-            ? self->channel_mycalls[self->active_channel] : "",
-        self->channel_rx[self->active_channel],
-        self->channel_tx[self->active_channel]);
-    gtk_label_set_text(self->channel_detail_status, detail);
-  }
-  else {
-    g_autofree char *detail =
-        g_strdup_printf("CB %02d STAT: DISCONNECTED", self->active_channel);
-    gtk_label_set_text(self->channel_detail_status, detail);
-  }
+  (void)call;
+  gtk_widget_set_visible(GTK_WIDGET(self->channel_bar), FALSE);
+  gtk_widget_set_visible(GTK_WIDGET(self->backend_button), FALSE);
+  gtk_widget_set_visible(GTK_WIDGET(self->channel_status), FALSE);
+  gtk_widget_set_visible(GTK_WIDGET(self->history_status), FALSE);
+  gtk_label_set_text(
+      self->channel_detail_status,
+      self->channel_status_lines[self->active_channel] != NULL
+          ? self->channel_status_lines[self->active_channel]
+          : "");
+  gtk_label_set_text(
+      self->connection_status,
+      self->global_status_line != NULL ? self->global_status_line : "");
   gtk_label_set_text(self->input_mode_label,
                      self->command_mode ? "COMMAND"
                      : (self->channel_connected[self->active_channel]
                             ? "CONNECT"
                             : "DISCONNECTED"));
-  {
-    g_autofree char *mode =
-        self->channel_entry
-            ? g_strdup_printf("%s??",
-                              self->command_mode ? "*Cmd*" : "*C*")
-            : g_strdup_printf("%s**%02d",
-                              self->command_mode ? "*Cmd*" : "*C*",
-                              self->active_channel);
-    gtk_label_set_text(self->connection_status, mode);
-  }
   for (guint channel = 0; channel < self->channel_count; channel++) {
     GtkButton *button = self->channel_buttons[channel];
 
@@ -373,7 +382,7 @@ static void
 update_main_layout(TntWindow *self)
 {
   gtk_widget_set_visible(GTK_WIDGET(self->main_paned), !self->monitor_mode);
-  gtk_widget_set_visible(GTK_WIDGET(self->header_bar), !self->monitor_mode);
+  gtk_widget_set_visible(GTK_WIDGET(self->header_bar), FALSE);
   gtk_scrolled_window_set_min_content_height(
       self->monitor_scrolled, self->monitor_mode ? -1 : 150);
   gtk_widget_set_vexpand(GTK_WIDGET(self->monitor_scrolled), self->monitor_mode);
@@ -958,6 +967,7 @@ tnt_window_dispose(GObject *object)
     g_source_remove(self->refresh_source);
   g_clear_pointer(&self->server_address, g_free);
   g_clear_pointer(&self->active_backend, g_free);
+  g_clear_pointer(&self->global_status_line, g_free);
   g_clear_pointer(&self->monitor_history, free_gstring);
   g_clear_pointer(&self->monitor_payload_ranges, g_array_unref);
   for (int i = 0; i < TNT_MAX_CHANNELS; i++) {
@@ -966,6 +976,7 @@ tnt_window_dispose(GObject *object)
     g_clear_pointer(&self->sent_ranges[i], g_array_unref);
     g_clear_pointer(&self->channel_calls[i], g_free);
     g_clear_pointer(&self->channel_mycalls[i], g_free);
+    g_clear_pointer(&self->channel_status_lines[i], g_free);
   }
   gtk_widget_dispose_template(GTK_WIDGET(object), TNT_TYPE_WINDOW);
   G_OBJECT_CLASS(tnt_window_parent_class)->dispose(object);
@@ -1043,6 +1054,8 @@ tnt_window_init(TntWindow *self)
                    G_CALLBACK(client_snapshot), self);
   g_signal_connect(self->client, "channel",
                    G_CALLBACK(client_channel), self);
+  g_signal_connect(self->client, "status",
+                   G_CALLBACK(client_status), self);
   g_signal_connect(self->client, "data",
                    G_CALLBACK(client_data), self);
   g_signal_connect(self->client, "input",

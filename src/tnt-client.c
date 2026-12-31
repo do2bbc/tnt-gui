@@ -17,6 +17,7 @@ struct _TntClient {
 enum {
   SIGNAL_SNAPSHOT,
   SIGNAL_CHANNEL,
+  SIGNAL_STATUS,
   SIGNAL_DATA,
   SIGNAL_INPUT,
   SIGNAL_MONITOR,
@@ -110,6 +111,13 @@ handle_message(TntClient *self, const char *line)
   else if (g_str_equal(type, "channel")) {
     g_signal_emit(self, signals[SIGNAL_CHANNEL], 0,
                   json_object_get_object_member(object, "channel"));
+  }
+  else if (g_str_equal(type, "status")) {
+    g_signal_emit(self, signals[SIGNAL_STATUS], 0,
+                  json_object_get_string_member(object, "kind"),
+                  json_object_get_int_member(object, "channel"),
+                  json_object_get_string_member(object, "data"),
+                  json_object_get_int_member(object, "attribute"));
   }
   else if (g_str_equal(type, "data")) {
     const char *role = json_object_has_member(object, "role")
@@ -397,6 +405,10 @@ tnt_client_class_init(TntClientClass *klass)
   signals[SIGNAL_CHANNEL] =
       g_signal_new("channel", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
                    NULL, NULL, NULL, G_TYPE_NONE, 1, JSON_TYPE_OBJECT);
+  signals[SIGNAL_STATUS] =
+      g_signal_new("status", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
+                   NULL, NULL, NULL, G_TYPE_NONE, 4,
+                   G_TYPE_STRING, G_TYPE_INT, G_TYPE_STRING, G_TYPE_INT);
   signals[SIGNAL_DATA] =
       g_signal_new("data", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
                    NULL, NULL, NULL, G_TYPE_NONE, 3,
